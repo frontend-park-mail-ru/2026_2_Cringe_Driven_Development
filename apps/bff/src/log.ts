@@ -1,5 +1,8 @@
 import type { ApiError } from './errors.ts';
 
+/** Сервер Bun, который принял запрос. */
+export type Server = Bun.Server<undefined>;
+
 /**
  * Обёртка обработчика: одна строка access-лога JSON в stdout на запрос — `time`, `method`, `path`,
  * `status`, `ms`; `path` без query: в нём бывают входы запросов. Неожиданная ошибка пишется в stderr
@@ -8,14 +11,14 @@ import type { ApiError } from './errors.ts';
  * @returns обработчик с логом и безопасным 500
  */
 export function logged(
-    handler: (req: Request) => Response | Promise<Response>,
-): (req: Request) => Promise<Response> {
-    return async (req) => {
+    handler: (req: Request, server: Server) => Response | Promise<Response>,
+): (req: Request, server: Server) => Promise<Response> {
+    return async (req, server) => {
         const start = performance.now();
         const path = new URL(req.url).pathname;
         let res: Response;
         try {
-            res = await handler(req);
+            res = await handler(req, server);
         } catch (err) {
             console.error(
                 JSON.stringify({

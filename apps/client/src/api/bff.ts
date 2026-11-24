@@ -105,6 +105,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     FORBIDDEN: true,
     NOT_FOUND: true,
     CONFLICT: true,
+    GONE: true,
     PRECONDITION_FAILED: true,
     PAYLOAD_TOO_LARGE: true,
     UNSUPPORTED_MEDIA_TYPE: true,

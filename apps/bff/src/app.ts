@@ -1,6 +1,6 @@
 import { errorBody, ApiError } from './errors.ts';
-import { serveRoute } from './http.ts';
-import { logged } from './log.ts';
+import { serveRoute, type Route } from './http.ts';
+import { logged, type Server } from './log.ts';
 import { pageOf } from './pages.ts';
 import { routes } from './router/index.ts';
 
@@ -14,7 +14,7 @@ export type AppDeps = {
 /** Маршруты и обработчик остальных запросов для `Bun.serve`. */
 export type App = {
     routes: Bun.Serve.Routes<undefined, string>;
-    fetch: (req: Request) => Promise<Response>;
+    fetch: (req: Request, server: Server) => Promise<Response>;
 };
 
 /** Поисковым роботам не обходить API; клиентские страницы и ассеты не закрыты */
@@ -38,10 +38,13 @@ const notFound = (): Response =>
 export function createApp(deps: AppDeps): App {
     const table: Record<
         string,
-        Partial<Record<'GET' | 'POST', (req: Request) => Promise<Response>>>
+        Partial<Record<'GET' | 'POST', (req: Request, server: Server) => Promise<Response>>>
     > = {};
-    for (const r of routes) {
-        (table[r.path] ??= {})[r.method] = logged((req) => serveRoute(r, req));
+    for (const r of routes as readonly Route[]) {
+        (table[r.path] ??= {})[r.method] = logged((req, server) => {
+            if (r.idleTimeout) server.timeout(req, r.idleTimeout);
+            return serveRoute(r, req);
+        });
     }
 
     const files: App['routes'] = {};
@@ -85,7 +88,7 @@ export function createApp(deps: AppDeps): App {
             },
             ...files,
         },
-        fetch: async (req) =>
-            new URL(req.url).pathname === '/health' ? notFound() : fallback(req),
+        fetch: async (req, server) =>
+            new URL(req.url).pathname === '/health' ? notFound() : fallback(req, server),
     };
 }

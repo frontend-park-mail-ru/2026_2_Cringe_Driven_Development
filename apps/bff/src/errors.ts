@@ -10,6 +10,7 @@ const CODES = {
     403: 'FORBIDDEN',
     404: 'NOT_FOUND',
     409: 'CONFLICT',
+    410: 'GONE',
     412: 'PRECONDITION_FAILED',
     413: 'PAYLOAD_TOO_LARGE',
     415: 'UNSUPPORTED_MEDIA_TYPE',
@@ -113,7 +114,7 @@ const fromGo = (err: GoError): ApiError => {
 
 /**
  * Переводит ошибку обработчика в ошибку API: `SessionEnded` — 401, `GoError` — по статусу Go
- * (400, 401, 403, 404, 409, 412, 413, 415, 429; `invalid_totp` — 400), а `403 s2s_forbidden`,
+ * (400, 401, 403, 404, 409, 410, 412, 413, 415, 429; `invalid_totp` — 400), а `403 s2s_forbidden`,
  * 5xx, сеть, таймаут и ответ не того вида — 502. Прочее — 500 без деталей для клиента.
  * @param e пойманная ошибка
  */

@@ -8,20 +8,31 @@ import { GoError } from './errors.ts';
 const GO_TIMEOUT_MS = 5000;
 
 /**
- * Транспорт общего клиента к Go: дописывает адрес Go (`GO_API_URL`) к пути операции, ставит
- * `X-BFF-Key` (если задан `BFF_KEY`) и таймаут 5 с вместе с сигналом вызывающего кода. Ответ не
- * разбирает и HTTP-статусы не толкует. `Authorization` и `X-Request-ID` передаёт вызывающий код.
+ * Запрос к Go: дописывает адрес Go (`GO_API_URL`) к пути операции, ставит `X-BFF-Key` (если задан
+ * `BFF_KEY`) и таймаут вместе с сигналом вызывающего кода. Ответ не разбирает и HTTP-статусы не
+ * толкует. `Authorization` и `X-Request-ID` передаёт вызывающий код.
  * @param path путь операции с query, например `/notebooks/1/content`
- * @param init запрос от общего клиента
+ * @param init запрос
+ * @param timeoutMs таймаут до конца чтения тела; `null` — без таймаута
  * @returns ответ Go как есть
  */
-const bearerFetch: Transport = (path, init) => {
+export const goFetch = (
+    path: string,
+    init: RequestInit,
+    timeoutMs: number | null,
+): Promise<Response> => {
     const headers = new Headers(init.headers);
     if (env.BFF_KEY) headers.set('X-BFF-Key', env.BFF_KEY);
-    const timeout = AbortSignal.timeout(GO_TIMEOUT_MS);
-    const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    const signals = [
+        ...(init.signal ? [init.signal] : []),
+        ...(timeoutMs === null ? [] : [AbortSignal.timeout(timeoutMs)]),
+    ];
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
     return fetch(`${env.GO_API_URL}${path}`, { ...init, headers, signal });
 };
+
+/** Транспорт общего клиента к Go: {@link goFetch} с обычным таймаутом. */
+const bearerFetch: Transport = (path, init) => goFetch(path, init, GO_TIMEOUT_MS);
 
 const client = createClient<GoPaths>({ transport: bearerFetch });
 
@@ -31,11 +42,11 @@ const client = createClient<GoPaths>({ transport: bearerFetch });
  * @param err исключение транспорта или чтения ответа
  * @returns ошибка, которую нужно бросить
  */
-const toGoError = (err: unknown): unknown => {
+export const toGoError = (err: unknown): unknown => {
     const name = err instanceof Error ? err.name : '';
     if (name === 'AbortError') return err;
     if (name === 'TimeoutError') {
-        return new GoError('timeout', `Go не ответил за ${GO_TIMEOUT_MS} мс`);
+        return new GoError('timeout', 'Go не ответил вовремя');
     }
     return new GoError('network', 'Go недоступен');
 };

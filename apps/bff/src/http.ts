@@ -42,6 +42,8 @@ export interface Route<
     input?: I;
     /** `Cache-Control: no-store` на успешный ответ */
     noStore?: true;
+    /** Сколько секунд соединение может молчать, пока ждём ответа; иначе умолчание Bun (10 с) */
+    idleTimeout?: number;
     handle(ctx: Ctx<A>, input: InputOf<I>): Promise<R>;
 }
 
