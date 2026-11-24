@@ -501,6 +501,67 @@ export const avatarInput = validator(
     object({ avatar: file({ min: 1, max: AVATAR_MAX_BYTES }) }, 'strict'),
 );
 
+/** Предел размера файла окружения: 3 ГиБ. */
+export const MAX_FILE_BYTES = 3_221_225_472;
+/** Размер части загрузки: 1 МиБ. */
+export const CHUNK_BYTES = 1_048_576;
+
+/** Путь внутри `/workspace`; корень — пустая строка. Компоненты проверяет агент. */
+const workspacePath = string({ max: 4095 });
+/** Подписчик файлов: вкладка браузера. */
+const socket = { sessionId, socketId: uuid };
+/** Операция, которую можно безопасно повторить с тем же ID после потери ответа. */
+const operation = { ...socket, operationId: uuid, path: string({ min: 1, max: 4095 }) };
+
+/** Подписчик файлов без других полей: закрытие. */
+export const filesSocketInput = validator(object(socket));
+
+/** Страница каталога. */
+export const filesListInput = validator(
+    object({ ...socket, path: workspacePath, cursor: optional(string({ max: 36_000 })) }),
+);
+
+/** Каталоги подписки. */
+export const filesPathsInput = validator(
+    object({ ...socket, paths: array(workspacePath, { max: 64 }) }),
+);
+
+/** События после номера. */
+export const filesEventsInput = validator(object({ ...socket, after: int({ min: 0 }) }));
+
+/** Удаление записи той версии, которую видел пользователь. */
+export const filesDeleteInput = validator(
+    object({ ...operation, version: string({ min: 1, max: 64 }), recursive: boolean }),
+);
+
+/** Начало загрузки файла до 3 ГиБ. */
+export const filesUploadInput = validator(
+    object({ ...operation, size: int({ min: 0, max: MAX_FILE_BYTES }) }),
+);
+
+/** Начало скачивания. */
+export const filesDownloadInput = validator(object(operation));
+
+/** Передача: завершение, состояние, отмена. */
+export const filesTransferInput = validator(object({ ...socket, transferId: uuid }));
+
+const chunkOffset = intParam({ min: 0, max: MAX_FILE_BYTES - 1 });
+/** Смещение в multipart передаётся строкой, как все поля формы. */
+const formOffset: Check<number, string> = (value, path, issues) => chunkOffset(value, path, issues);
+
+/** Multipart части загрузки. */
+export const filesChunkInput = validator(
+    object(
+        {
+            sessionId,
+            transferId: uuid,
+            offset: formOffset,
+            chunk: file({ min: 1, max: CHUNK_BYTES }),
+        },
+        'strict',
+    ),
+);
+
 /**
  * Runtime-сессия блокнота, как её отдаёт BFF (`activeRuntimeSession` в ошибке
  * `409 active_session_exists`): все поля `RuntimeSession` по контракту Go, лишние отбрасываются.

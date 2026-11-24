@@ -261,6 +261,74 @@ export interface RuntimeSession {
     cleanup_error: string | null;
 }
 
+/** Файл или каталог окружения: backend `spec/workspace/v1/messages.schema.json`, как и типы ниже. */
+export interface WorkspaceEntry {
+    name: string;
+    path: string;
+    type: 'directory' | 'file' | 'symlink' | 'unsupported';
+    size_bytes: number | null;
+    modified_at: string;
+    version: string;
+    actions: ('list' | 'download' | 'rename' | 'delete')[];
+}
+
+/** Место в окружении. */
+export interface WorkspaceQuota {
+    capacity_bytes: number;
+    used_bytes: number;
+    available_bytes: number;
+    source: 'filesystem';
+}
+
+/** Страница каталога. */
+export interface WorkspaceDirectory {
+    path: string;
+    items: WorkspaceEntry[];
+    next_cursor: string | null;
+    seq: number;
+    quota: WorkspaceQuota;
+}
+
+/** Загрузка или скачивание файла. */
+export interface WorkspaceTransfer {
+    transfer_id: string;
+    direction: 'upload' | 'download';
+    path: string;
+    size_bytes: number;
+    offset: number;
+    state: 'active' | 'completed' | 'cancelled' | 'failed' | 'expired' | 'unknown';
+}
+
+/** Событие файлов. */
+export interface WorkspaceEvent {
+    type:
+        | 'created'
+        | 'updated'
+        | 'removed'
+        | 'renamed'
+        | 'directory_invalidated'
+        | 'quota_changed'
+        | 'resync_required'
+        | 'workspace_closed'
+        | 'transfer_updated'
+        | 'transfer_error';
+    seq: number;
+    path?: string;
+    directory?: string;
+    old_path?: string;
+    new_path?: string;
+    quota?: WorkspaceQuota;
+    transfer?: WorkspaceTransfer;
+    transfer_id?: string;
+    code?: string;
+}
+
+/** Страница событий файлов. */
+export interface WorkspaceEvents {
+    events: WorkspaceEvent[];
+    seq: number;
+}
+
 /** Запуск runtime-сессии. */
 export interface RuntimeStartRequest {
     request_id: string;

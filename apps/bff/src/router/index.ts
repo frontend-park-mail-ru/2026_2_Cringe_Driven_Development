@@ -1,6 +1,7 @@
 import type { PathsOf } from '../http.ts';
 import { auth } from './auth.ts';
 import { cells } from './cells.ts';
+import { files } from './files.ts';
 import { notebooks } from './notebooks.ts';
 import { runtime } from './runtime.ts';
 import { twoFactor } from './twoFactor.ts';
@@ -14,6 +15,7 @@ export const routes = [
     ...notebooks,
     ...cells,
     ...runtime,
+    ...files,
 ] as const;
 
 /** Карта операций BFF для общего клиента: `createClient<BffPaths>`. */
