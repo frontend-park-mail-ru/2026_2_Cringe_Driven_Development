@@ -1,3 +1,4 @@
+import { DOWNLOAD_PATH, downloadFile } from './download.ts';
 import { errorBody, ApiError } from './errors.ts';
 import { serveRoute, type Route } from './http.ts';
 import { logged, type Server } from './log.ts';
@@ -78,6 +79,11 @@ export function createApp(deps: AppDeps): App {
                     }),
             },
             ...table,
+            [DOWNLOAD_PATH]: {
+                GET: logged((req, server) =>
+                    downloadFile(req as Bun.BunRequest<typeof DOWNLOAD_PATH>, server),
+                ),
+            },
             '/robots.txt': {
                 GET: logged(
                     () =>
