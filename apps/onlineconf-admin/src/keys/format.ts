@@ -13,3 +13,20 @@ export function valuePreview(item: ConfItem): string {
     }
     return JSON.stringify(item.value);
 }
+
+/** Формат значения конфига в редакторе: обычный текст хранится JSON-строкой. */
+export type ValueFormat = 'json' | 'text';
+
+/** Варианты поля «Формат значения». */
+export const valueFormats: { value: ValueFormat; label: string }[] = [
+    { value: 'json', label: 'JSON' },
+    { value: 'text', label: 'Обычный текст' },
+];
+
+/** Формат, в котором показать сохранённое значение: строка — как текст. */
+export const formatOf = (value: unknown): ValueFormat =>
+    typeof value === 'string' ? 'text' : 'json';
+
+/** Текст редактора для значения в выбранном формате. */
+export const editorText = (value: unknown, format: ValueFormat): string =>
+    format === 'text' && typeof value === 'string' ? value : JSON.stringify(value, null, 2);
