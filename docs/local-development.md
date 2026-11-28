@@ -117,11 +117,13 @@ PR требует ревью frontend-ментора. Merge оставляет �
 | вошедший                                  | `/notebooks/:id`                         | блокнот запрашивается у Go до HTML: свой — 200 и блокнот в bootstrap, отсутствующий, чужой (Go отвечает 404 на оба) и некорректный ID — `302` на `/404`, сбой Go — 503                                                                                    |
 
 Блокнот из bootstrap клиент показывает без начального `notebooks.get`. Вошедшему на главной и в
-блокноте BFF кладёт в bootstrap и публичные настройки OnlineConf (`GET /api/v1/onlineconf/me`
-OnlineConf: `notebook_max_cells`, `notebook_run_all`) или `onlineconf: null`, если они недоступны;
-страница открывается и при сбое OnlineConf. Клиент (`readOnlineConf` из `@api/onlineconf`) берёт
-снимок один раз, только для исходных сессии и адреса; дальше — `GET /api/onlineconf/me` без
-админской роли, сбой — ошибка, а не значение по умолчанию. При переходах внутри SPA
+блокноте BFF кладёт в bootstrap словари `flags` и `configs` с ключами `frontend.*`, `notebook_max_cells`
+и `notebook_run_all`. Если OnlineConf недоступен, HTML всё равно открывается с `onlineconf: null`.
+Клиент (`readOnlineConf` из `@api/onlineconf`) берёт снимок один раз для исходных сессии и адреса.
+Следующее чтение вызывает `GET /api/onlineconf/me`. Снимок даёт `getFlag(name)` и
+`getConfig(name, isT)`. Ключ, которого нет, возвращает `undefined`. Неверный тип конфига вызывает
+`TypeError`, а недоступность настроек или смена сессии — `BffError`. Код BFF читает `bff.*` через
+`readBffOnlineConf`. При переходах внутри SPA
 нового HTML нет, и то же поведение повторяет клиент: гость с защищённого или неизвестного маршрута
 уходит на `/login`, вошедший с неизвестного — на `/404`, а `NOT_FOUND` от `notebooks.get` ведёт на
 `/404`.

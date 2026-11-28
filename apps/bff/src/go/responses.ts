@@ -13,6 +13,7 @@ import {
     oneOf,
     onlineConfCard,
     onlineConfEvaluation,
+    onlineConfFlags,
     onlineConfList,
     onlineConfUser,
     record,
@@ -33,7 +34,7 @@ import type {
     OnlineConfCard,
     OnlineConfEvaluation,
     OnlineConfList,
-    OnlineConfMe,
+    OnlineConfProductSettings,
     OnlineConfUser,
     RuntimeBatchExecution,
     RuntimeEventsResponse,
@@ -269,9 +270,16 @@ export const onlineConfCardResponse: Validator<OnlineConfCard> = validator(onlin
 export const onlineConfEvaluationResponse: Validator<OnlineConfEvaluation> =
     validator(onlineConfEvaluation);
 
-/** Публичные настройки продукта: оба поля обязательны, лишние отбрасываются. */
-export const onlineConfMeResponse: Validator<OnlineConfMe> = validator(
-    object({ notebook_max_cells: int({ min: 1, max: 1000 }), notebook_run_all: boolean }),
+const onlineConfValues = object({ flags: onlineConfFlags, configs: record });
+
+/** Представления для BFF и клиента и готовые ограничения блокнота. */
+export const onlineConfMeResponse: Validator<OnlineConfProductSettings> = validator(
+    object({
+        frontend: onlineConfValues,
+        bff: onlineConfValues,
+        notebook_max_cells: int({ min: 1, max: 1000 }),
+        notebook_run_all: boolean,
+    }),
 );
 
 /** Пользователь Identity по ID или логину. */
