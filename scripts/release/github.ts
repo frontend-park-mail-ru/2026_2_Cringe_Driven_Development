@@ -1,6 +1,7 @@
 import { ReleaseError, need, isSha } from './env.ts';
 import {
     checkGitHubHttp,
+    GitHubRequestError,
     gitHubTransfer,
     readGitHubGraphql,
     readGitHubJson,
@@ -86,6 +87,13 @@ function restTarget(path: string): GitHubTarget & { resource: string } {
     return { resource: pathname === '' ? 'repository' : 'REST' };
 }
 
+function gitHubUrl(endpoint: string): URL {
+    const url = URL.parse(endpoint);
+    if (url?.protocol !== 'https:' && url?.protocol !== 'http:')
+        throw new GitHubRequestError({ stage: 'request', category: 'invalid-endpoint' });
+    return url;
+}
+
 /** Запрос REST API текущего репозитория с проверкой HTTP-ошибок. */
 export async function api<T>(
     path: string,
@@ -93,7 +101,7 @@ export async function api<T>(
     target: GitHubTarget = {},
 ): Promise<T> {
     const base = process.env.GITHUB_API_URL || 'https://api.github.com';
-    const url = new URL(`${base}/repos/${need('GITHUB_REPOSITORY')}${path}`);
+    const endpoint = `${base}/repos/${need('GITHUB_REPOSITORY')}${path}`;
     const token = need('GITHUB_TOKEN');
     const method = (init.method ?? 'GET').toUpperCase();
     const { resource, ...known } = restTarget(path);
@@ -108,6 +116,7 @@ export async function api<T>(
             ...target,
         },
         async (signal) => {
+            const url = gitHubUrl(endpoint);
             const res = await gitHubTransfer(
                 () =>
                     fetch(url, {
@@ -137,7 +146,7 @@ export async function graphql<T>(
     target: GitHubTarget = {},
 ): Promise<T> {
     const named = /^\s*(query|mutation)\s+([_A-Za-z]\w{0,79})\s*[(\x7b]/.exec(query);
-    const url = new URL(process.env.GITHUB_GRAPHQL_URL || 'https://api.github.com/graphql');
+    const endpoint = process.env.GITHUB_GRAPHQL_URL || 'https://api.github.com/graphql';
     const body = JSON.stringify({ query, variables });
     return runGitHubRequest(
         {
@@ -146,6 +155,7 @@ export async function graphql<T>(
             operation: named?.[2] ?? 'GraphQL',
         },
         async (signal) => {
+            const url = gitHubUrl(endpoint);
             const res = await gitHubTransfer(
                 () =>
                     fetch(url, {

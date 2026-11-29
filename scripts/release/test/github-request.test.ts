@@ -254,3 +254,32 @@ test('время запроса не вычитается из бюджета, R
     expect(delaysMs).toEqual([90000]);
     expect(signals).toHaveLength(2);
 });
+
+test('Retry-After не расходует первую резервную паузу для лимита без срока', async () => {
+    responses(restError(429, { 'retry-after': '5' }), restError(429), ok);
+    expect(await get()).toEqual({ value: 42 });
+    expect(delaysMs).toEqual([5000, 60000]);
+    expect(signals).toHaveLength(3);
+});
+
+test.each([
+    { env: 'GITHUB_API_URL', invoke: get, operation: 'GET-pulls' },
+    { env: 'GITHUB_GRAPHQL_URL', invoke: query, operation: 'ReleaseProject' },
+])('ошибка конфигурации $env не раскрывает URL', async ({ env, invoke, operation }) => {
+    const previous = process.env[env];
+    process.env[env] = 'https://user:CONFIG-SECRET-MARKER@[bad-host';
+    responses();
+    try {
+        const error = await invoke().catch((failure: unknown) => failure);
+        expect(Bun.inspect(error)).not.toContain('CONFIG-SECRET-MARKER');
+        expect(String(error)).toContain('operation=' + operation);
+        expect(String(error)).toContain('category=invalid-endpoint');
+        expect(logs[0]).toContain('decision=stop');
+        expect(logs.join('\n')).not.toContain('CONFIG-SECRET-MARKER');
+        expect(signals).toHaveLength(0);
+        expect(delaysMs).toEqual([]);
+    } finally {
+        if (previous === undefined) delete process.env[env];
+        else process.env[env] = previous;
+    }
+});

@@ -29,6 +29,7 @@ interface Failure {
         | 'rate-limit'
         | 'invalid-json'
         | 'graphql'
+        | 'invalid-endpoint'
         | 'invalid-response'
         | 'integrity-size'
         | 'integrity-digest';
@@ -81,11 +82,10 @@ function failureFields({ stage, category, status, requestId }: Failure): string 
         .join(' ');
 }
 
-function retryDelay(details: Failure, now: number, attempt: number, rateFailures: number) {
+function retryDelay(details: Failure, now: number, attempt: number, fallbackDelay: number) {
     if (details.category === 'rate-limit') {
         const { retryAfterMs, retryAt } = details;
-        if (retryAfterMs === undefined && retryAt === undefined)
-            return rateFailures === 1 ? 60_000 : 120_000;
+        if (retryAfterMs === undefined && retryAt === undefined) return fallbackDelay;
         return Math.max(0, retryAfterMs ?? 0, (retryAt ?? now) - now);
     }
     if (
@@ -106,7 +106,7 @@ export async function runGitHubRequest<T>(
     const operation = operationFields(context);
     const maxAttempts = context.kind === 'read' ? 3 : 1;
     let budget = 90_000;
-    let rateFailures = 0;
+    let fallbackDelay = 60_000;
     for (let attempt = 1; ; attempt++) {
         try {
             const result = await send(AbortSignal.timeout(20_000));
@@ -118,9 +118,8 @@ export async function runGitHubRequest<T>(
                 error instanceof GitHubRequestError
                     ? error.details
                     : { stage: 'request', category: 'invalid-response' };
-            if (details.category === 'rate-limit') rateFailures++;
             const now = clock.now();
-            const delay = retryDelay(details, now, attempt, rateFailures);
+            const delay = retryDelay(details, now, attempt, fallbackDelay);
             const retry = attempt < maxAttempts && delay !== undefined && delay <= budget;
             const timing =
                 delay !== undefined && (retry || details.category === 'rate-limit')
@@ -129,6 +128,12 @@ export async function runGitHubRequest<T>(
             const message = `GitHub ${operation} ${failureFields(details)} attempt=${attempt} decision=${retry ? 'retry' : 'stop'}${timing}`;
             console.warn(message);
             if (!retry) throw new ReleaseError(message);
+            if (
+                details.category === 'rate-limit' &&
+                details.retryAfterMs === undefined &&
+                details.retryAt === undefined
+            )
+                fallbackDelay = 120_000;
             budget -= delay;
             await clock.sleep(delay);
         }
