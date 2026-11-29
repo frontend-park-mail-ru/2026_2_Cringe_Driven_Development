@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState } from '@cdd-team/react';
 import { clsx } from '@cdd-team/clsx';
+import { isBffError } from '@api/bff';
 import { commentTextValue } from '@cdd/schemas/validate';
 import { Button } from '@components/Button/Button';
 import { StateBlock } from '@components/StateBlock/StateBlock';
-import { changeCount, closeThread } from '@stores/comments';
+import { changeCount, closeThread, setCount } from '@stores/comments';
 import { hideSnackbar, showSnackbar } from '@stores/snackbar';
 import { deleteComment, editComment, loadComments, sendComment } from './actions';
 import { Field } from './Field';
-import { append, fromPage, prependOlder, remove, replace, type Comment } from './list';
+import {
+    alreadyCounted,
+    append,
+    fromPage,
+    mergeLatest,
+    prependOlder,
+    remove,
+    replace,
+    type Comment,
+} from './list';
 import { Message } from './Message';
 import styles from './Thread.module.css';
 
@@ -25,6 +35,9 @@ type Feed =
     | { status: 'error' }
     | { status: 'ready'; items: Comment[]; cursor: string | null; older: boolean };
 
+/** Пауза между опросами открытого треда */
+const POLL_INTERVAL_MS = 5000;
+
 /** Фокус обратно на маркер или кнопку, открывшие тред. */
 const focusToggle = (cellId: string): void => {
     document
@@ -36,7 +49,8 @@ const focusToggle = (cellId: string): void => {
 
 /**
  * Тред ячейки: лента от старых к новым, подгрузка ранних и поле «Ответить». Лента, черновик и
- * ошибки живут в компоненте: закрытый тред при следующем открытии грузится заново. Закрывается
+ * ошибки живут в компоненте: закрытый тред при следующем открытии грузится заново, открытый
+ * опрашивается раз в 5 секунд. Закрывается
  * по Esc, кликом вне треда и повторным нажатием маркера или кнопки ячейки.
  */
 export function Thread({ notebookId, cellId, canComment, className }: ThreadProps) {
@@ -50,6 +64,10 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
     const retryRef = useRef<number | undefined>(undefined);
     /** Отправка идёт: рендер асинхронный, `sending` в обработчиках до коммита ещё прежний */
     const sendingRef = useRef(false);
+    /** Растёт после своей отправки, правки и удаления: ответ опроса, начатого раньше, устарел */
+    const versionRef = useRef(0);
+    /** Лента, по которой выставлен счётчик: обработчики после `await` держат прежний `feed` */
+    const feedRef = useRef(feed);
     const fieldId = `comment-field-${cellId}`;
 
     useEffect(() => {
@@ -77,6 +95,53 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
             },
         );
     }, [notebookId, cellId, attempt]);
+
+    // short polling: чужие сообщения, правки и удаления. Следующий запрос — после ответа на
+    // прежний; в скрытой вкладке запросов нет
+    useEffect(() => {
+        if (feed.status !== 'ready') return;
+        let stopped = false;
+        let timer: ReturnType<typeof setTimeout>;
+        const poll = async () => {
+            if (!document.hidden) {
+                const version = versionRef.current;
+                try {
+                    const page = await loadComments(notebookId, cellId);
+                    if (stopped) return;
+                    if (version === versionRef.current) {
+                        setFeed((current) =>
+                            // пока грузятся ранние, их курсор не трогаем
+                            current.status === 'ready' && !current.older
+                                ? {
+                                      ...current,
+                                      ...mergeLatest(current.items, current.cursor, page),
+                                  }
+                                : current,
+                        );
+                    }
+                } catch (error) {
+                    if (stopped) return;
+                    // доступ отозван или ячейки больше нет; прочие сбои переживает следующий опрос
+                    if (isBffError(error) && error.code === 'NOT_FOUND') {
+                        setFeed({ status: 'error' });
+                        return;
+                    }
+                }
+            }
+            timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+        };
+        timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+        return () => {
+            stopped = true;
+            clearTimeout(timer);
+        };
+    }, [notebookId, cellId, feed.status]);
+
+    // вся лента загружена — число на маркере известно точно
+    useEffect(() => {
+        feedRef.current = feed;
+        if (feed.status === 'ready' && feed.cursor === null) setCount(cellId, feed.items.length);
+    }, [feed, cellId]);
 
     // поле появляется с лентой: туда фокус, чтобы сразу писать; без поля — на тред, иначе
     // Esc его не закроет
@@ -138,6 +203,13 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
         );
     };
 
+    /** Счётчик после своего действия; закрытый тред помнит свою последнюю ленту */
+    const count = (id: number, delta: 1 | -1) => {
+        const current = feedRef.current;
+        if (current.status === 'ready' && alreadyCounted(current, id, delta)) return;
+        changeCount(cellId, delta);
+    };
+
     const send = async (text: string): Promise<void> => {
         if (sendingRef.current) return;
         sendingRef.current = true;
@@ -145,7 +217,8 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
         setSending(true);
         try {
             const comment = await sendComment(notebookId, cellId, text);
-            changeCount(cellId, 1);
+            versionRef.current += 1;
+            count(comment.id, 1);
             if (!aliveRef.current) return;
             setFeed((current) =>
                 current.status === 'ready'
@@ -168,6 +241,7 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
     const save = async (comment: Comment, text: string): Promise<boolean> => {
         try {
             const saved = await editComment(notebookId, cellId, comment.id, text);
+            versionRef.current += 1;
             if (aliveRef.current) {
                 setFeed((current) =>
                     current.status === 'ready'
@@ -185,7 +259,8 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
     const drop = async (comment: Comment): Promise<boolean> => {
         try {
             await deleteComment(notebookId, cellId, comment.id);
-            changeCount(cellId, -1);
+            versionRef.current += 1;
+            count(comment.id, -1);
             if (aliveRef.current) {
                 setFeed((current) =>
                     current.status === 'ready'
