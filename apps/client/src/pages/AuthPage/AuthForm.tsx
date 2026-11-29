@@ -4,7 +4,7 @@ import { Button } from '@components/Button/Button';
 import { Icon } from '@components/Icon/Icon';
 import { Input } from '@components/Input/Input';
 import { OTP_LENGTH, OtpInput } from '@components/OtpInput/OtpInput';
-import { useNavigate } from '@cdd-team/router';
+import { useRouter, useSearch } from '@cdd-team/router';
 import { login, register } from '@stores/session';
 import { hideSnackbar, showSnackbar } from '@stores/snackbar';
 import { showToast } from '@stores/toast';
@@ -42,7 +42,9 @@ interface AuthFormProps {
  */
 export function AuthForm({ mode, onCodeStep }: AuthFormProps) {
     const isRegister = mode === 'register';
-    const navigate = useNavigate();
+    const router = useRouter();
+    /** Публичная ссылка, на которую вернуться после входа; проверена маршрутом */
+    const { next } = useSearch({ from: '/_guest' });
 
     const [values, setValues] = useState(EMPTY);
     const [touched, setTouched] = useState(NOT_TOUCHED);
@@ -124,7 +126,8 @@ export function AuthForm({ mode, onCodeStep }: AuthFormProps) {
 
         if (result.ok) {
             if (isRegister) showToast('Аккаунт создан');
-            navigate({ to: '/', replace: true });
+            // без проверки пути по маршрутам: `next` — уже проверенный адрес ссылки
+            void router.commitLocation({ to: next ?? '/', replace: true });
             return;
         }
         if (!life.alive) return;

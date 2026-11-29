@@ -5,7 +5,7 @@ import { Logo } from '@components/Logo/Logo';
 import { Moon } from '@components/Moon/Moon';
 import { Space } from '@components/Space/Space';
 import { clsx } from '@cdd-team/clsx';
-import { Link, useMatches, type RouteIds } from '@cdd-team/router';
+import { Link, useMatches, useSearch, type RouteIds } from '@cdd-team/router';
 import type { AuthMode } from '@utils/credentials';
 import { AuthForm } from './AuthForm';
 import styles from './AuthPage.module.css';
@@ -16,6 +16,9 @@ const REGISTER_ROUTE: RouteIds = '/_guest/register';
 const LOGIN_PITCH =
     'Cellestial — блокноты с Python прямо в браузере. Пишите код и заметки в ячейках, ' +
     'запускайте их и сразу видите результат. Ничего не нужно устанавливать.';
+
+/** Текст на луне при входе по публичной ссылке */
+const SHARED_PITCH = 'С вами поделились публичной ссылкой. Авторизуйтесь, чтобы продолжить работу.';
 
 /** Текст на луне при регистрации: зовёт войти */
 const REGISTER_PITCH =
@@ -37,6 +40,7 @@ const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: r
 export function AuthPage() {
     const isRegister = useMatches().some((match) => match.routeId === REGISTER_ROUTE);
     const mode: AuthMode = isRegister ? 'register' : 'login';
+    const { next } = useSearch({ from: '/_guest' });
 
     const [shownMode, setShownMode] = useState(mode);
     const [fading, setFading] = useState(false);
@@ -84,6 +88,7 @@ export function AuthPage() {
                         <Link
                             key="link"
                             to={showRegister ? '/login' : '/register'}
+                            search={true}
                             className={buttonClassName('secondary', true)}
                         >
                             {showRegister ? 'Войти' : 'Создать аккаунт'}
@@ -97,12 +102,13 @@ export function AuthPage() {
                                 {showRegister ? 'Уже есть аккаунт?' : 'Ещё нет аккаунта?'}
                             </h2>
                             <p key="pitch" className={styles.facePitch}>
-                                {showRegister ? REGISTER_PITCH : LOGIN_PITCH}
+                                {showRegister ? REGISTER_PITCH : next ? SHARED_PITCH : LOGIN_PITCH}
                             </p>
                         </div>
                         <Link
                             key="switch"
                             to={showRegister ? '/login' : '/register'}
+                            search={true}
                             className={buttonClassName('inverse')}
                         >
                             {showRegister ? 'Войти' : 'Создать аккаунт'}

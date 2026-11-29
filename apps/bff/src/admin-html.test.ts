@@ -172,3 +172,19 @@ test('users/me: конец сессии при проверке роли — 401
     expect(res.status).toBe(401);
     expect(res.headers.getSetCookie().some((c) => c.includes('Max-Age=0'))).toBe(true);
 });
+
+/** Куда HTML-обработчик перенаправляет гостя. */
+const locationOf = async (path: string) =>
+    (
+        await fetch(new URL(path, bff.url), {
+            headers: { Accept: 'text/html' },
+            redirect: 'manual',
+        })
+    ).headers.get('Location');
+
+test('guest on a share link returns to it after login; other addresses carry no next', async () => {
+    const path = `/p/${'a'.repeat(22)}`;
+    expect(await locationOf(path)).toBe(`/login?next=${encodeURIComponent(path)}`);
+    expect(await locationOf('/p/short')).toBe('/login');
+    expect(await locationOf('/notebooks/1')).toBe('/login');
+});
