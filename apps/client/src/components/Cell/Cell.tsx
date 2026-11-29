@@ -112,7 +112,7 @@ interface CellProps {
     locked: boolean;
     /** Ячейка только что создана: Markdown сразу открывается для ввода */
     startEditing?: boolean;
-    /** Тач-устройство: только просмотр, без редактирования и структурных действий */
+    /** Только просмотр, без редактирования и структурных действий */
     readOnly?: boolean;
     onInput: (text: string, composing: boolean) => void;
     /** Вставка из буфера обмена: страница может заменить её помещающейся частью */
@@ -133,10 +133,12 @@ interface CellProps {
     run?: 'running' | 'failed';
     /** Совпадения поиска по блокноту в исходнике ячейки */
     marks?: readonly SourceMark[];
-    /** Кнопка комментариев в панели ячейки; на таче панель только с ней */
+    /** Кнопка комментариев в панели ячейки; при только просмотре панель только с ней */
     onComment?: () => void;
     /** Тред комментариев ячейки открыт: панель видна, кнопка нажата */
     commentsOpen?: boolean;
+    /** Панель при просмотре появляется у выбранной ячейки, а не видна всегда, как на таче */
+    hoverActions?: boolean;
 }
 
 /**
@@ -171,6 +173,7 @@ export function Cell({
     marks = NO_MARKS,
     onComment,
     commentsOpen = false,
+    hoverActions = false,
 }: CellProps) {
     const isCode = cell.kind === 'code';
     const isRaw = cell.kind === 'raw';
@@ -360,7 +363,7 @@ export function Cell({
                         onFocus={onFocus}
                     >
                         {text ? (
-                            <Python key="code" source={text} />
+                            <Python key="code" source={text} marks={marks} />
                         ) : (
                             <span key="empty" className={styles.empty}>
                                 {placeholder}
@@ -453,7 +456,10 @@ export function Cell({
                 )}
             </div>
             {(!readOnly || onComment) && (
-                <div key="actions" className={clsx(styles.actions, readOnly && styles.touch)}>
+                <div
+                    key="actions"
+                    className={clsx(styles.actions, readOnly && !hoverActions && styles.touch)}
+                >
                     {onComment && (
                         // по атрибуту тред узнаёт свою кнопку: нажатие на неё — не клик вне треда
                         <span key="comment" className={styles.toggle} data-comment-toggle={cell.id}>

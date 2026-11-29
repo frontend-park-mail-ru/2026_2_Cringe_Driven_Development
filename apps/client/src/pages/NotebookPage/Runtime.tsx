@@ -29,6 +29,37 @@ import styles from './Runtime.module.css';
 
 type Runtime = ReturnType<typeof useRuntimeStore.getState>;
 
+/** Кнопка «Поиск» в панели шапки. */
+function SearchButton({ open, onOpen }: NonNullable<RuntimeActionsProps['search']>) {
+    return (
+        <Button
+            id={SEARCH_BUTTON_ID}
+            variant="secondary"
+            icon="search"
+            className={styles.button}
+            expanded={open}
+            controls={SEARCH_PANEL_ID}
+            onClick={onOpen}
+        >
+            Поиск
+        </Button>
+    );
+}
+
+/** Панель шапки в режиме чтения: из действий остаётся только «Поиск». */
+export function ReadActions({ search }: { search: NonNullable<RuntimeActionsProps['search']> }) {
+    return (
+        <div className={styles.actions}>
+            <SearchButton {...search} />
+        </div>
+    );
+}
+
+/** `[execution_count]` сохранённого результата, когда запуска у ячейки нет. */
+export function ExecutionCount({ value }: { value: number | null }) {
+    return <span className={styles.count}>{`[${value ?? ' '}]`}</span>;
+}
+
 /** Свойства {@link RuntimeActions}. */
 interface RuntimeActionsProps {
     /** В блокноте есть кодовые ячейки */
@@ -94,20 +125,7 @@ export function RuntimeActions({ hasCode, runAll: gate, onJump, search }: Runtim
                     Запустить всё
                 </Button>
             )}
-            {search && (
-                <Button
-                    key="search"
-                    id={SEARCH_BUTTON_ID}
-                    variant="secondary"
-                    icon="search"
-                    className={styles.button}
-                    expanded={search.open}
-                    controls={search.open ? SEARCH_PANEL_ID : undefined}
-                    onClick={search.onOpen}
-                >
-                    Поиск
-                </Button>
-            )}
+            {search && <SearchButton key="search" {...search} />}
         </div>
     );
 }
