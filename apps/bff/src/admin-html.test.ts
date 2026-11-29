@@ -1,5 +1,10 @@
 // HTML админки OnlineConf (frontend#316): роль проверяется до выдачи HTML. Go — локальная заглушка.
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { upstream } from './test/upstream.ts';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+
+import { createBff } from './bff.ts';
+import { sealSession } from './session/crypto.ts';
+import { SESSION_COOKIE } from './session/cookies.ts';
 
 /** Ответ OnlineConf `GET /admin/access` по access-токену сессии */
 const ACCESS: Record<string, () => Response> = {
@@ -13,33 +18,27 @@ const ACCESS: Record<string, () => Response> = {
 };
 const accessCalls: string[] = [];
 
-const go = Bun.serve({
-    port: 0,
-    fetch(req) {
+let previousHandler: typeof upstream.handle;
+beforeEach(() => {
+    previousHandler = upstream.handle;
+    upstream.handle = (req) => {
         const { pathname } = new URL(req.url);
         const token = req.headers.get('Authorization')?.replace('Bearer ', '') ?? '';
-        if (pathname === '/oc/admin/access') {
+        if (pathname === '/api/v1/admin/access') {
             accessCalls.push(token);
             return (ACCESS[token] ?? ACCESS.down!)();
         }
-        if (pathname === '/identity/users/me') {
+        if (pathname === '/api/v1/users/me') {
             if (token === 'expired') return new Response(null, { status: 401 });
             return Response.json({ id: 1, login: 'u', avatar_url: null, has_2fa: false });
         }
-        if (pathname === '/identity/auth/refresh') return new Response(null, { status: 401 });
+        if (pathname === '/api/v1/auth/refresh') return new Response(null, { status: 401 });
         return new Response(null, { status: 404 });
-    },
+    };
 });
-
-process.env.SESSION_KEY = Buffer.alloc(32, 7).toString('base64');
-process.env.APP_ORIGIN = 'https://app.test';
-process.env.IDENTITY_API_URL = `http://127.0.0.1:${go.port}/identity`;
-process.env.WORKSPACE_API_URL = `http://127.0.0.1:${go.port}/workspace`;
-process.env.ONLINECONF_API_URL = `http://127.0.0.1:${go.port}/oc`;
-
-const { createBff } = await import('./bff.ts');
-const { sealSession } = await import('./session/crypto.ts');
-const { SESSION_COOKIE } = await import('./session/cookies.ts');
+afterEach(() => {
+    upstream.handle = previousHandler;
+});
 
 const ADMIN_HTML = '<!doctype html><html><body><div id="onlineconf-admin"></div></body></html>';
 const PRODUCT_HTML =
@@ -62,7 +61,6 @@ beforeAll(async () => {
     }
 });
 afterAll(() => {
-    void go.stop(true);
     void bff.stop(true);
 });
 

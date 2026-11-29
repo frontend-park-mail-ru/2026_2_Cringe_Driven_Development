@@ -15,6 +15,7 @@ const PASSED = [
     'Content-Type',
     'Content-Disposition',
     'Content-Range',
+    'Content-Length',
     'Accept-Ranges',
     'ETag',
     'X-Content-Type-Options',
@@ -30,7 +31,7 @@ const PASSED = [
  */
 export async function downloadFile(
     req: Bun.BunRequest<typeof DOWNLOAD_PATH>,
-    server: Server,
+    server: Pick<Server, 'timeout'>,
 ): Promise<Response> {
     const headers = new Headers({ 'Cache-Control': 'private, no-store' });
     let session: Session | undefined;

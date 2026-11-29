@@ -13,6 +13,7 @@ process.env.CDN_URL = CDN;
 process.env.CHECK_INTERVAL_MS = '0';
 const { releaseCheck } = await import('../checks.ts');
 
+const originalFetch = globalThis.fetch;
 let cwd: string;
 let directory: string;
 let requested: string[];
@@ -40,6 +41,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    globalThis.fetch = originalFetch;
     process.chdir(cwd);
     rmSync(directory, { recursive: true, force: true });
 });

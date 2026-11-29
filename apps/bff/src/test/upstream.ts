@@ -1,4 +1,4 @@
-// Только для тестов: окружение BFF и «Go» внутри процесса теста. Импортируется первым — до env.ts.
+// Единое окружение всех BFF-тестов. Импортируется первым, до env.ts.
 
 /** Обработчик запросов, пришедших в «Go»; каждый тест ставит свой. */
 export const upstream: { handle: (req: Request) => Response | Promise<Response> } = {
@@ -9,6 +9,8 @@ const server = Bun.serve({ port: 0, idleTimeout: 60, fetch: (req) => upstream.ha
 
 /** Origin, который BFF считает своим. */
 export const ORIGIN = 'https://test.local';
+
+server.unref();
 
 process.env.APP_ORIGIN = ORIGIN;
 process.env.SESSION_KEY = Buffer.alloc(32, 7).toString('base64');

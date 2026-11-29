@@ -3,6 +3,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { connect } from 'node:net';
 
 import { createApp } from './app.ts';
+import { DOWNLOAD_PATH, downloadFile } from './download.ts';
 import { cookie } from './test/session.ts';
 
 const ID = '3fe04fa8-51eb-4b60-8051-a172aa1d53e7';
@@ -52,6 +53,32 @@ test('диапазон за 2 ГиБ и заголовки проходят в �
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');
     expect(res.headers.get('X-Internal')).toBeNull();
     expect(await res.text()).toBe('part');
+});
+
+test('обработчик переносит длину полного и частичного потоков из Go', async () => {
+    const server = { timeout() {} };
+    for (const { status, body, range } of [
+        { status: 200, body: 'whole file' },
+        { status: 206, body: 'part', range: 'bytes 2147483648-2147483651/3221225472' },
+    ]) {
+        upstream.handle = () =>
+            new Response(body, {
+                status,
+                headers: {
+                    'Content-Length': String(body.length),
+                    ...(range ? { 'Content-Range': range } : {}),
+                },
+            });
+        const req = Object.assign(
+            new Request(new URL(PATH, bff.url).href, { headers: { Cookie: auth } }),
+            { params: { id: ID, transferId: TRANSFER } },
+        ) as Bun.BunRequest<typeof DOWNLOAD_PATH>;
+        const res = await downloadFile(req, server);
+        expect(res.status).toBe(status);
+        expect(res.headers.get('Content-Length')).toBe(String(body.length));
+        expect(res.headers.get('Content-Range')).toBe(range ?? null);
+        expect(await res.text()).toBe(body);
+    }
 });
 
 test('отказы: 416 с размером, код ошибки файла и закрытое окружение', async () => {

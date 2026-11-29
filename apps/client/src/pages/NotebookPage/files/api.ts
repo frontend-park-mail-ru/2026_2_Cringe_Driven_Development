@@ -34,7 +34,15 @@ export const fileErrorCode = (error: unknown): string | undefined =>
  * @param fallback сообщение для неклассифицированной ошибки
  */
 export const fileErrorText = (error: unknown, fallback: string): string =>
-    ERRORS.get(fileErrorCode(error) ?? '') ?? fallback;
+    fileErrorMessage(fileErrorCode(error), fallback);
+
+/**
+ * Сообщение файлового API, включая события агента.
+ * @param code код ошибки
+ * @param fallback сообщение для неизвестного кода
+ */
+export const fileErrorMessage = (code: string | undefined, fallback: string): string =>
+    ERRORS.get(code ?? '') ?? fallback;
 
 /**
  * Файловые маршруты для одного окружения и подписчика.
@@ -42,19 +50,28 @@ export const fileErrorText = (error: unknown, fallback: string): string =>
  */
 export function workspaceFiles(sessionId: string) {
     const socket = { sessionId, socketId: crypto.randomUUID() };
+    const opening = new Set<Promise<unknown>>();
+    const withSocket = <T>(request: Promise<T>): Promise<T> => {
+        opening.add(request);
+        return request.finally(() => opening.delete(request));
+    };
     return {
         list: (path: string, signal: AbortSignal, cursor?: string) =>
-            api('POST', '/api/runtime/files/list', {
-                contentType: 'application/json',
-                body: { ...socket, path, cursor },
-                init: { signal },
-            }),
+            withSocket(
+                api('POST', '/api/runtime/files/list', {
+                    contentType: 'application/json',
+                    body: { ...socket, path, cursor },
+                    init: { signal },
+                }),
+            ),
         subscribe: (paths: string[], signal: AbortSignal) =>
-            api('POST', '/api/runtime/files/subscribe', {
-                contentType: 'application/json',
-                body: { ...socket, paths },
-                init: { signal },
-            }),
+            withSocket(
+                api('POST', '/api/runtime/files/subscribe', {
+                    contentType: 'application/json',
+                    body: { ...socket, paths },
+                    init: { signal },
+                }),
+            ),
         unsubscribe: (paths: string[]) =>
             api('POST', '/api/runtime/files/unsubscribe', {
                 contentType: 'application/json',
@@ -66,29 +83,45 @@ export function workspaceFiles(sessionId: string) {
                 body: { ...socket, after },
                 init: { signal },
             }),
-        close: () =>
-            api('POST', '/api/runtime/files/close', {
+        close: async () => {
+            await Promise.allSettled(opening);
+            await api('POST', '/api/runtime/files/close', {
                 contentType: 'application/json',
                 body: socket,
-            }),
+            });
+        },
         delete: (path: string, version: string, recursive: boolean, signal: AbortSignal) =>
-            api('POST', '/api/runtime/files/delete', {
-                contentType: 'application/json',
-                body: { ...socket, path, version, recursive, operationId: crypto.randomUUID() },
-                init: { signal },
-            }),
-        beginDownload: (path: string, signal: AbortSignal) =>
-            api('POST', '/api/runtime/files/download-begin', {
-                contentType: 'application/json',
-                body: { ...socket, path, operationId: crypto.randomUUID() },
-                init: { signal },
-            }),
+            withSocket(
+                api('POST', '/api/runtime/files/delete', {
+                    contentType: 'application/json',
+                    body: { ...socket, path, version, recursive, operationId: crypto.randomUUID() },
+                    init: { signal },
+                }),
+            ),
+        beginDownload: (path: string, operationId: string, signal: AbortSignal) =>
+            withSocket(
+                retryTransport(
+                    () =>
+                        api('POST', '/api/runtime/files/download-begin', {
+                            contentType: 'application/json',
+                            body: { ...socket, path, operationId },
+                            init: { signal },
+                        }),
+                    signal,
+                ),
+            ),
         beginUpload: (path: string, size: number, operationId: string, signal: AbortSignal) =>
-            api('POST', '/api/runtime/files/upload-begin', {
-                contentType: 'application/json',
-                body: { ...socket, path, size, operationId },
-                init: { signal },
-            }),
+            withSocket(
+                retryTransport(
+                    () =>
+                        api('POST', '/api/runtime/files/upload-begin', {
+                            contentType: 'application/json',
+                            body: { ...socket, path, size, operationId },
+                            init: { signal },
+                        }),
+                    signal,
+                ),
+            ),
         chunk: (transferId: string, offset: number, chunk: File, signal: AbortSignal) =>
             api('POST', '/api/runtime/files/chunk', {
                 contentType: 'multipart/form-data',
@@ -118,15 +151,23 @@ export function workspaceFiles(sessionId: string) {
 /** Файловые операции открытого окружения. */
 export type WorkspaceFiles = ReturnType<typeof workspaceFiles>;
 
+/**
+ * Запрос мог выполниться, даже если клиент не получил подтверждение.
+ * @param error ошибка запроса
+ */
+export const isUnconfirmed = (error: unknown): boolean =>
+    error instanceof BffError &&
+    (error.kind === 'network' ||
+        error.kind === 'protocol' ||
+        (error.status !== undefined && error.status >= 500) ||
+        error.appCode === 'operation_outcome_unknown');
+
 async function retryTransport<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
     try {
         return await call();
     } catch (error) {
         signal.throwIfAborted();
-        const retryable =
-            error instanceof BffError &&
-            (error.kind === 'network' || (error.status !== undefined && error.status >= 500));
-        if (!retryable) throw error;
+        if (!isUnconfirmed(error)) throw error;
         await new Promise<void>((resolve) => setTimeout(resolve, 350));
         signal.throwIfAborted();
         return await call();
@@ -140,6 +181,9 @@ async function retryTransport<T>(call: () => Promise<T>, signal: AbortSignal): P
  * @param path путь назначения
  * @param signal отмена передачи
  * @param onProgress подтверждённые байты
+ * @param operationId ID попытки, сохраняется до подтверждения
+ * @param onBeginSettled начало получило однозначный ответ
+ * @param lifetime сигнал завершения сессии
  */
 export async function uploadWorkspaceFile(
     files: Pick<WorkspaceFiles, 'beginUpload' | 'chunk' | 'commit' | 'cancel'>,
@@ -147,12 +191,19 @@ export async function uploadWorkspaceFile(
     path: string,
     signal: AbortSignal,
     onProgress: (offset: number) => void,
+    operationId: string = crypto.randomUUID(),
+    onBeginSettled = () => {},
+    lifetime = new AbortController().signal,
 ): Promise<void> {
-    const operationId = crypto.randomUUID();
-    const upload = await retryTransport(
-        () => files.beginUpload(path, file.size, operationId, signal),
-        signal,
-    );
+    signal.throwIfAborted();
+    // Дождаться ID, даже если пользователь отменил загрузку до ответа upload_begin.
+    const upload = await files
+        .beginUpload(path, file.size, operationId, lifetime)
+        .catch((error: unknown) => {
+            if (!isUnconfirmed(error)) onBeginSettled();
+            throw error;
+        });
+    onBeginSettled();
     const id = upload.transfer_id;
     try {
         signal.throwIfAborted();

@@ -24,7 +24,7 @@ function fixture(size: number) {
     };
     const sent: number[] = [];
     const finalised: string[] = [];
-    const transport = {
+    const transport: Parameters<typeof uploadWorkspaceFile>[0] = {
         beginUpload: async () => initial,
         chunk: async (id: string, offset: number) => {
             expect(id).toBe(initial.transfer_id);
@@ -40,7 +40,7 @@ function fixture(size: number) {
             return { ...initial, state: 'cancelled' as const };
         },
     };
-    return { file, transport, files: transport, ranges, sent, finalised };
+    return { file, transport, files: transport, ranges, sent, finalised, initial };
 }
 
 test('3 ГиБ проходят с точными смещениями по обе стороны 2 ГиБ', async () => {
@@ -64,13 +64,13 @@ test('повтор после потери ответа сохраняет см�
     const { file, files, transport, sent, ranges } = fixture(CHUNK_BYTES + 1);
     const original = transport.chunk;
     let first = true;
-    transport.chunk = async (id, offset) => {
+    transport.chunk = async (id, offset, chunk, signal) => {
         if (first) {
             first = false;
             sent.push(offset);
             throw new BffError('network', 'Ответ потерян');
         }
-        return original(id, offset);
+        return original(id, offset, chunk, signal);
     };
     await uploadWorkspaceFile(files, file, 'archive.zip', new AbortController().signal, () => {});
     expect(sent).toEqual([0, 0, CHUNK_BYTES]);
@@ -83,7 +83,10 @@ test('повтор после потери ответа сохраняет см�
 test('некорректное подтверждение приводит к отмене без коммита', async () => {
     const { file, files, transport, finalised } = fixture(CHUNK_BYTES);
     const original = transport.chunk;
-    transport.chunk = async (id, offset) => ({ ...(await original(id, offset)), offset });
+    transport.chunk = async (id, offset, chunk, signal) => ({
+        ...(await original(id, offset, chunk, signal)),
+        offset,
+    });
     await expect(
         uploadWorkspaceFile(files, file, 'archive.zip', new AbortController().signal, () => {}),
     ).rejects.toThrow('неверное смещение');
@@ -95,4 +98,24 @@ test('пустой файл завершается без отправки ча�
     await uploadWorkspaceFile(files, file, 'empty', new AbortController().signal, () => {});
     expect(sent).toHaveLength(0);
     expect(finalised).toEqual(['commit']);
+});
+
+test('отмена до ответа upload_begin освобождает передачу без отправки частей', async () => {
+    const { file, files, initial, sent, finalised } = fixture(CHUNK_BYTES);
+    const response = Promise.withResolvers<WorkspaceTransfer>();
+    const controller = new AbortController();
+    files.beginUpload = async (_path, _size, _operationId, signal) => {
+        const result = await response.promise;
+        signal.throwIfAborted();
+        return result;
+    };
+
+    const upload = uploadWorkspaceFile(files, file, 'archive.zip', controller.signal, () => {});
+    controller.abort();
+    expect(finalised).toEqual([]);
+    response.resolve(initial);
+
+    await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sent).toEqual([]);
+    expect(finalised).toEqual(['cancel']);
 });

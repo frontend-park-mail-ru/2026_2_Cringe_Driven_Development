@@ -365,8 +365,8 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
     const [deleting, setDeleting] = useState(false);
     const [renameDialog, setRenameDialog] = useState(false);
     const input = useRef<HTMLInputElement>(null);
-    const catalog = useCatalog(files, paths, open, lifetime.signal);
-    const transfers = useTransfers(sessionId, files, lifetime.signal);
+    const transfers = useTransfers(sessionId, files, lifetime.signal, open);
+    const catalog = useCatalog(files, paths, open, lifetime.signal, transfers.reportTransferError);
     const root = catalog.pages.get('');
     const rootError = catalog.errors.get('');
     const canUpload = Boolean(root && !rootError && !transfers.pending);
@@ -383,9 +383,8 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
         return () => {
             disconnect();
             lifetime.abort();
-            void files.close().catch(() => undefined);
         };
-    }, [files, lifetime]);
+    }, [lifetime]);
 
     useEffect(() => {
         if (!open) return;

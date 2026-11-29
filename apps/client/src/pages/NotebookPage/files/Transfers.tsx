@@ -1,17 +1,25 @@
-import { useEffect, useRef, useState } from '@cdd-team/react';
-import type { WorkspaceEntry } from '@cdd/schemas/types';
+import { useCallback, useEffect, useRef, useState } from '@cdd-team/react';
+import type { WorkspaceEntry, WorkspaceEvent } from '@cdd/schemas/types';
 import { MAX_FILE_BYTES } from '@cdd/schemas/validate';
 import { showSnackbar } from '@stores/snackbar';
 import { IconButton } from '@components/IconButton/IconButton';
 import { Button } from '@components/Button/Button';
 import { Input } from '@components/Input/Input';
 import { Modal } from '@components/Modal/Modal';
-import { fileErrorCode, fileErrorText, uploadWorkspaceFile, type WorkspaceFiles } from './api';
+import {
+    fileErrorCode,
+    fileErrorMessage,
+    fileErrorText,
+    isUnconfirmed,
+    uploadWorkspaceFile,
+    type WorkspaceFiles,
+} from './api';
 import { FilesIcon } from './FilesIcon';
 import styles from './Files.module.css';
 
 type Upload = {
     id: string;
+    operationId: string;
     file: File;
     dir: string;
     name: string;
@@ -37,18 +45,25 @@ const UPLOAD_FAILED = 'Не удалось загрузить файл.';
  * @param sessionId окружение
  * @param files маршруты окружения
  * @param lifetime сигнал остановки файловых операций
+ * @param open панель открыта
  */
-export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime: AbortSignal) {
+export function useTransfers(
+    sessionId: string,
+    files: WorkspaceFiles,
+    lifetime: AbortSignal,
+    open: boolean,
+) {
     const [uploads, setUploads] = useState<Upload[]>([]);
     const [downloads, setDownloads] = useState<Download[]>([]);
     const [notice, setNotice] = useState('');
     const [oversized, setOversized] = useState<File | null>(null);
     const running = useRef(new Map<string, AbortController>());
     const startingDownloads = useRef(new Set<string>());
+    const downloadAttempts = useRef(new Map<string, string>());
     const pending = uploads.some(({ state }) => state === 'queued' || state === 'active');
 
     useEffect(() => {
-        if (running.current.size || lifetime.aborted) return;
+        if (!open || running.current.size || lifetime.aborted) return;
         const upload = uploads.find(({ state }) => state === 'queued');
         if (!upload) return;
         const controller = new AbortController();
@@ -60,7 +75,16 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
             );
         patch({ state: 'active', offset: 0 });
         const path = upload.dir ? `${upload.dir}/${upload.name}` : upload.name;
-        void uploadWorkspaceFile(files, upload.file, path, signal, (offset) => patch({ offset }))
+        void uploadWorkspaceFile(
+            files,
+            upload.file,
+            path,
+            signal,
+            (offset) => patch({ offset }),
+            upload.operationId,
+            () => patch({ operationId: crypto.randomUUID() }),
+            lifetime,
+        )
             .then(() => {
                 running.current.delete(upload.id);
                 setUploads((current) => current.filter(({ id }) => id !== upload.id));
@@ -77,7 +101,7 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
                 patch({ state: conflict ? 'conflict' : 'failed', error: message });
                 showSnackbar(message);
             });
-    }, [files, lifetime, uploads]);
+    }, [files, lifetime, open, uploads]);
 
     useEffect(() => {
         if (!pending) return;
@@ -100,10 +124,10 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
                         if (lifetime.aborted) return;
                         setDownloads((current) => {
                             if (dto.state === 'completed' || dto.state === 'cancelled') {
-                                return current.filter((row) => row.id !== id);
+                                return current.filter((row) => row.id !== id || row.error);
                             }
                             return current.map((row) =>
-                                row.id === id
+                                row.id === id && !row.error
                                     ? {
                                           ...row,
                                           offset: dto.offset,
@@ -114,10 +138,10 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
                             );
                         });
                     } catch (cause) {
-                        if (lifetime.aborted) return;
+                        if (lifetime.aborted || isUnconfirmed(cause)) return;
                         setDownloads((current) =>
                             current.map((row) =>
-                                row.id === id
+                                row.id === id && !row.error
                                     ? { ...row, error: fileErrorText(cause, DOWNLOAD_FAILED) }
                                     : row,
                             ),
@@ -135,6 +159,7 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
         if (lifetime.aborted) return;
         const rows: Upload[] = selected.map((file) => ({
             id: crypto.randomUUID(),
+            operationId: crypto.randomUUID(),
             file,
             dir,
             name: file.name.normalize('NFC'),
@@ -161,6 +186,8 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
                     ? {
                           ...row,
                           name: name ?? row.name,
+                          operationId:
+                              name && name !== row.name ? crypto.randomUUID() : row.operationId,
                           state: 'queued',
                           offset: 0,
                           error: undefined,
@@ -172,9 +199,12 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
     const download = async (entry: WorkspaceEntry) => {
         if (lifetime.aborted || startingDownloads.current.has(entry.path)) return;
         startingDownloads.current.add(entry.path);
+        const operationId = downloadAttempts.current.get(entry.path) ?? crypto.randomUUID();
+        downloadAttempts.current.set(entry.path, operationId);
         setNotice('');
         try {
-            const dto = await files.beginDownload(entry.path, lifetime);
+            const dto = await files.beginDownload(entry.path, operationId, lifetime);
+            downloadAttempts.current.delete(entry.path);
             lifetime.throwIfAborted();
             if (dto.state !== 'active') throw new Error(DOWNLOAD_FAILED);
             setDownloads((current) => [
@@ -194,19 +224,29 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
             link.click();
             link.remove();
         } catch (cause) {
+            if (!isUnconfirmed(cause)) downloadAttempts.current.delete(entry.path);
             if (!lifetime.aborted) setNotice(fileErrorText(cause, DOWNLOAD_FAILED));
         } finally {
             startingDownloads.current.delete(entry.path);
         }
     };
+    const reportTransferError = useCallback((event: WorkspaceEvent) => {
+        setDownloads((current) =>
+            current.map((row) =>
+                row.id === event.transfer_id
+                    ? { ...row, error: fileErrorMessage(event.code, DOWNLOAD_FAILED) }
+                    : row,
+            ),
+        );
+    }, []);
+    const dismissDownload = (id: string) =>
+        setDownloads((current) => current.filter((row) => row.id !== id));
     const cancelDownload = async (id: string) => {
         try {
             await files.cancel(id);
-            setDownloads((current) => current.filter((row) => row.id !== id));
+            dismissDownload(id);
         } catch (cause) {
-            if (downloads.some((row) => row.id === id && row.error)) {
-                setDownloads((current) => current.filter((row) => row.id !== id));
-            } else if (!lifetime.aborted) {
+            if (!lifetime.aborted) {
                 setNotice(fileErrorText(cause, 'Не удалось отменить скачивание.'));
             }
         }
@@ -223,6 +263,8 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
         retryUpload,
         download,
         cancelDownload,
+        dismissDownload,
+        reportTransferError,
     };
 }
 
@@ -394,9 +436,12 @@ export function TransferRows({
                     key={row.id}
                     name={row.name}
                     value={row.error ? undefined : progress(row.offset, row.size)}
-                    status={row.error ? 'Не скачан' : undefined}
+                    status={row.error}
                     error={row.error}
-                    onCancel={() => void transfers.cancelDownload(row.id)}
+                    onCancel={() => {
+                        if (row.error) transfers.dismissDownload(row.id);
+                        else void transfers.cancelDownload(row.id);
+                    }}
                 />
             ))}
             {conflict && (
