@@ -127,7 +127,8 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
         // элемент мог исчезнуть вместе со строкой читателя или остаться выключенным
         const usable =
             from instanceof HTMLElement && from.isConnected && !from.matches(':disabled');
-        (usable ? from : document.getElementById(LOGIN_ID))?.focus();
+        const fallback = document.getElementById(LOGIN_ID) ?? document.getElementById(RETRY_ID);
+        (usable ? from : fallback)?.focus();
     }, [pending]);
 
     const apply = async (change: Change): Promise<void> => {
@@ -135,7 +136,9 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
         if (!sharing || busyRef.current) return;
         // «Повторить» мог устареть: пока висел снекбар, доступ выдали или список изменился
         if ('invite' in change) {
-            const invalid = inviteError(sharing, ownLogin, change.invite);
+            // без списка не видно, есть ли уже доступ: приглашение сбросило бы роль
+            if (!sharing.readers) return;
+            const invalid = inviteError(sharing.readers, ownLogin, change.invite);
             if (invalid) {
                 setFieldError(invalid);
                 return;
@@ -193,13 +196,14 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
     };
 
     const sharing = typeof load === 'string' ? undefined : load;
+    const readers = sharing?.readers;
     const busy = pending !== undefined;
     const linkUrl = sharing?.link_token ? `${location.origin}/p/${sharing.link_token}` : undefined;
 
     return (
         <Modal
             title="Поделиться блокнотом"
-            initialFocusId={sharing ? LOGIN_ID : load === 'error' ? RETRY_ID : LOADING_ID}
+            initialFocusId={readers ? LOGIN_ID : load === 'loading' ? LOADING_ID : RETRY_ID}
             className={styles.dialog}
             locked={busy}
             onClose={onClose}
@@ -251,70 +255,90 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
                             </Button>
                         </div>
                     )}
-                    <Input
-                        key="invite"
-                        id={LOGIN_ID}
-                        label="Пригласить по логину"
-                        name="login"
-                        value={login}
-                        placeholder="Логин пользователя"
-                        autocomplete="off"
-                        reserveMessage={false}
-                        error={fieldError}
-                        onValueChange={(value) => {
-                            loginRef.current = value;
-                            setLogin(value);
-                            setFieldError(undefined);
-                        }}
-                        onEnter={invite}
-                        aside={
-                            <Button
-                                variant={login ? 'primary' : 'secondary'}
-                                className={styles.inviteButton}
-                                disabled={!login || (busy && !(pending && 'invite' in pending))}
-                                loading={pending && 'invite' in pending}
-                                onClick={() => {
-                                    // значение из поля: state мог ещё не перерисоваться
-                                    const field = document.getElementById(LOGIN_ID);
-                                    invite((field as HTMLInputElement | null)?.value ?? login);
-                                }}
-                            >
-                                Пригласить
-                            </Button>
-                        }
-                    />
+                    {readers && (
+                        <Input
+                            key="invite"
+                            id={LOGIN_ID}
+                            label="Пригласить по логину"
+                            name="login"
+                            value={login}
+                            placeholder="Логин пользователя"
+                            autocomplete="off"
+                            reserveMessage={false}
+                            error={fieldError}
+                            onValueChange={(value) => {
+                                loginRef.current = value;
+                                setLogin(value);
+                                setFieldError(undefined);
+                            }}
+                            onEnter={invite}
+                            aside={
+                                <Button
+                                    variant={login ? 'primary' : 'secondary'}
+                                    className={styles.inviteButton}
+                                    disabled={!login || (busy && !(pending && 'invite' in pending))}
+                                    loading={pending && 'invite' in pending}
+                                    onClick={() => {
+                                        // значение из поля: state мог ещё не перерисоваться
+                                        const field = document.getElementById(LOGIN_ID);
+                                        invite((field as HTMLInputElement | null)?.value ?? login);
+                                    }}
+                                >
+                                    Пригласить
+                                </Button>
+                            }
+                        />
+                    )}
                     <div key="access" className={styles.section}>
                         <h3 key="title" className={styles.text}>
                             Есть доступ
                         </h3>
-                        <ul key="people" className={styles.people}>
-                            <li key="owner" className={styles.person}>
-                                <Avatar key="avatar" login={ownLogin} />
-                                <span key="login" className={styles.login}>
-                                    {ownLogin}
-                                </span>
-                                <span key="role" className={styles.text}>
-                                    Владелец
-                                </span>
-                            </li>
-                            {sharing.readers.map((reader) => (
-                                <li key={`reader-${reader.id}`} className={styles.person}>
-                                    <Avatar key="avatar" login={reader.login} />
+                        {readers ? (
+                            <ul key="people" className={styles.people}>
+                                <li key="owner" className={styles.person}>
+                                    <Avatar key="avatar" login={ownLogin} />
                                     <span key="login" className={styles.login}>
-                                        {reader.login}
+                                        {ownLogin}
                                     </span>
-                                    <RoleMenu
-                                        key="role"
-                                        login={reader.login}
-                                        role={reader.role}
-                                        disabled={busy}
-                                        onChange={(role) =>
-                                            void apply({ login: reader.login, role })
-                                        }
-                                    />
+                                    <span key="role" className={styles.text}>
+                                        Владелец
+                                    </span>
                                 </li>
-                            ))}
-                        </ul>
+                                {readers.map((reader) => (
+                                    <li key={`reader-${reader.login}`} className={styles.person}>
+                                        <Avatar key="avatar" login={reader.login} />
+                                        <span key="login" className={styles.login}>
+                                            {reader.login}
+                                        </span>
+                                        <RoleMenu
+                                            key="role"
+                                            login={reader.login}
+                                            role={reader.role}
+                                            disabled={busy}
+                                            onChange={(role) =>
+                                                void apply({ login: reader.login, role })
+                                            }
+                                        />
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : (
+                            <div key="unavailable" className={styles.section}>
+                                <p key="text" className={styles.text} role="alert">
+                                    Не удалось загрузить список читателей
+                                </p>
+                                <Button
+                                    key="retry"
+                                    id={RETRY_ID}
+                                    variant="secondary"
+                                    className={styles.start}
+                                    disabled={busy}
+                                    onClick={() => setAttempt((current) => current + 1)}
+                                >
+                                    Повторить
+                                </Button>
+                            </div>
+                        )}
                     </div>
                     <div key="link" className={styles.link}>
                         <h3 key="title" className={styles.subtitle}>

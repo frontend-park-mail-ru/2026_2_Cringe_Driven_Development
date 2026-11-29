@@ -170,7 +170,6 @@ export const readersResponse: Validator<NotebookReaders> = validator(
     object({
         readers: array(
             object({
-                id: int({ min: 1 }),
                 login: string(LOGIN),
                 role: oneOf(['viewer', 'commenter']),
             }),

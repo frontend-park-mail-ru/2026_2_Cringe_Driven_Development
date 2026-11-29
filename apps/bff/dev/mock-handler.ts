@@ -1,6 +1,5 @@
-// Мок Workspace для разработки интерфейса шеринга (frontend#260): права и коды — по spec/workspace,
-// ручки sharing и public-link — по backend#184, пока их нет в спеке. Состояние — в памяти процесса.
-// В сборку и образ BFF не попадает.
+// Мок Workspace для разработки интерфейса шеринга (frontend#260): права и коды — по spec/workspace.
+// Состояние — в памяти процесса. В сборку и образ BFF не попадает.
 
 import type {
     Cell,
@@ -8,9 +7,9 @@ import type {
     NotebookAccess,
     NotebookContent,
     NotebookReader,
-    NotebookSharing,
+    PublicLink,
 } from '@cdd/schemas/types';
-import { getSharedInput, MAX_READERS, updateSharingInput } from '@cdd/schemas/validate';
+import { getSharedInput, updateSharingInput } from '@cdd/schemas/validate';
 
 /** Пользователь настоящего Identity. */
 export type MockUser = { id: number; login: string };
@@ -98,14 +97,14 @@ const notebook = (access: NotebookAccess): Notebook => ({
  */
 export function createMock(identity: Identity): (req: Request) => Promise<Response> {
     let owner: MockUser | undefined;
-    let sharing: NotebookSharing = { readers: [], link_token: null };
-    /** Найденные в Identity: у его поиска лимит 60 запросов в минуту */
-    const found = new Map<string, MockUser>();
+    /** Права привязаны к id; наружу по контракту уходят только логин и роль */
+    let readers: (NotebookReader & { id: number })[] = [];
+    let linkToken: PublicLink['link_token'] = null;
 
     /** Права посетителя без учёта ссылки; `undefined` — блокнот ему не виден. */
     const accessOf = (user: MockUser): NotebookAccess | undefined => {
         if (user.id === owner?.id) return FULL;
-        const reader = sharing.readers.find((r) => r.id === user.id);
+        const reader = readers.find((r) => r.id === user.id);
         return reader && { ...NONE, can_comment: reader.role === 'commenter', can_clone: true };
     };
 
@@ -118,26 +117,18 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
         );
         if (!input.success) throw new MockError(400, 'validation_error');
         const { login, role } = input.data;
-        const wanted = login.toLowerCase();
         // поиск Identity исключает самого спрашивающего: владелец сравнивается отдельно
-        if (wanted !== owner!.login.toLowerCase()) {
-            if (!role) {
-                sharing.readers = sharing.readers.filter((r) => r.login.toLowerCase() !== wanted);
-            } else {
-                const user = found.get(wanted) ?? (await identity.find(auth, login));
-                if (!user) throw new MockError(400, 'unknown_login');
-                found.set(wanted, user);
-                // список читается после поиска: за это время его мог изменить другой запрос
-                const reader: NotebookReader = { id: user.id, login: user.login, role };
-                const known = sharing.readers.some((r) => r.id === user.id);
-                if (!known && sharing.readers.length >= MAX_READERS)
-                    throw new MockError(400, 'validation_error');
-                sharing.readers = known
-                    ? sharing.readers.map((r) => (r.id === user.id ? reader : r))
-                    : [...sharing.readers, reader];
-            }
+        if (login.toLowerCase() !== owner!.login.toLowerCase()) {
+            // без кэша: логин мог перейти к другому аккаунту
+            const user = await identity.find(auth, login);
+            if (!user) throw new MockError(400, 'unknown_login');
+            // список читается после поиска: за это время его мог изменить другой запрос
+            const index = readers.findIndex((r) => r.id === user.id);
+            const next = role ? [{ id: user.id, login: user.login, role }] : [];
+            if (index < 0) readers = [...readers, ...next];
+            else readers = readers.toSpliced(index, 1, ...next);
         }
-        return { readers: sharing.readers };
+        return NO_CONTENT;
     };
 
     const handle = async (req: Request): Promise<unknown> => {
@@ -175,7 +166,7 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
         if (shared) {
             if (!getSharedInput({ token: shared[1] }).success)
                 throw new MockError(400, 'validation_error');
-            if (shared[1] !== sharing.link_token) throw notFound();
+            if (shared[1] !== linkToken) throw notFound();
             if (shared[2]) return CONTENT;
             return { ...notebook(accessOf(user) ?? NONE), comments_count: 0 };
         }
@@ -190,19 +181,20 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
         if (part === '/sharing' || part === '/public-link') {
             if (!access.can_manage_sharing) throw notFound();
             if (part === '/sharing') {
-                if (method === 'GET') return { readers: sharing.readers };
+                if (method === 'GET')
+                    return { readers: readers.map(({ login, role }) => ({ login, role })) };
                 if (method === 'PATCH')
                     return patchReader(auth, await req.json().catch(() => undefined));
             } else {
-                if (method === 'GET') return { link_token: sharing.link_token };
+                if (method === 'GET') return { link_token: linkToken };
                 if (method === 'PUT') {
-                    sharing.link_token ??= Buffer.from(
-                        crypto.getRandomValues(new Uint8Array(24)),
-                    ).toString('base64url');
-                    return { link_token: sharing.link_token };
+                    linkToken ??= Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString(
+                        'base64url',
+                    );
+                    return { link_token: linkToken };
                 }
                 if (method === 'DELETE') {
-                    sharing.link_token = null;
+                    linkToken = null;
                     return NO_CONTENT;
                 }
             }

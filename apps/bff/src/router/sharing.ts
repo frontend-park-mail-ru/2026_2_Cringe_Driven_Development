@@ -5,12 +5,30 @@ import {
     updateSharingInput,
 } from '@cdd/schemas/validate';
 
+import type { Go } from '../go/api.ts';
+import { GoError } from '../go/errors.ts';
 import { route } from '../http.ts';
 import { loadSharedNotebook } from '../notebook.ts';
 
 /**
+ * Читатели или `null`: их логины Workspace берёт из Identity, и такой сбой не должен ни прятать
+ * ссылку, ни выдавать уже сделанную запись за неудачу.
+ */
+async function readersOrNull(go: Go, id: number) {
+    try {
+        return (await go.getReaders(id)).readers;
+    } catch (error) {
+        const unavailable =
+            error instanceof GoError &&
+            (error.kind === 'network' || error.kind === 'timeout' || (error.status ?? 0) >= 500);
+        if (unavailable) return null;
+        throw error;
+    }
+}
+
+/**
  * Доступ к блокноту: настройки владельца и открытие по публичной ссылке. Права проверяет Go;
- * `noStore` — чтобы после отзыва доступа ответ не пришёл из кэша. Каждая запись — один вызов Go
+ * `noStore` — чтобы после отзыва доступа ответ не пришёл из кэша. Каждая запись — одна запись в Go
  * только о выбранном читателе или о ссылке: из снимка диалога ничего не отправляется.
  */
 export const sharing = [
@@ -21,8 +39,8 @@ export const sharing = [
         noStore: true,
         input: { from: 'query', validate: getSharingInput },
         handle: async ({ go }, { notebookId }) => {
-            const [{ readers }, { link_token }] = await Promise.all([
-                go.getReaders(notebookId),
+            const [readers, { link_token }] = await Promise.all([
+                readersOrNull(go, notebookId),
                 go.getPublicLink(notebookId),
             ]);
             return { readers, link_token };
@@ -35,8 +53,10 @@ export const sharing = [
         access: 'authed',
         noStore: true,
         input: { from: 'json', validate: updateSharingInput },
-        handle: ({ go }, { notebookId, login, role }) =>
-            go.updateReader(notebookId, { login, role }),
+        handle: async ({ go }, { notebookId, login, role }) => {
+            await go.updateReader(notebookId, { login, role });
+            return { readers: await readersOrNull(go, notebookId) };
+        },
     }),
     route({
         method: 'POST',

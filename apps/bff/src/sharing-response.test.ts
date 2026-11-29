@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { createdLinkResponse, publicLinkResponse, readersResponse } from './go/responses.ts';
 
-const settings = (login: string) => ({ readers: [{ id: 1, login, role: 'viewer' }] });
+const settings = (login: string) => ({ readers: [{ login, role: 'viewer' }] });
 const token = 'a'.repeat(22);
 
 test('reader login follows the Workspace contract', () => {

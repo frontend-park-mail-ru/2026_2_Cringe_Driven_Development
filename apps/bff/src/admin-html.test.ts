@@ -34,11 +34,17 @@ const META = {
 };
 const CONTENT = { hash: 'a'.repeat(64), cells: [] };
 const SHARE = 'a'.repeat(22);
+/** Пример ответа `GET sharing` из спеки */
+const READERS = [
+    { login: 'anna_k', role: 'viewer' },
+    { login: 'orbit_tutor', role: 'commenter' },
+];
+let readersDown = false;
 /** Ответы Workspace, зависящие от прав доступа */
 const WORKSPACE: Record<string, unknown> = {
     '/workspace/notebooks/1': META,
     '/workspace/notebooks/1/content': CONTENT,
-    '/workspace/notebooks/1/sharing': { readers: [] },
+    '/workspace/notebooks/1/sharing': { readers: READERS },
     '/workspace/notebooks/1/public-link': { link_token: SHARE },
     [`/workspace/shared/${SHARE}`]: META,
     [`/workspace/shared/${SHARE}/content`]: CONTENT,
@@ -65,8 +71,10 @@ const go = Bun.serve({
         }
         if (/\/(sharing|public-link)$/.test(pathname) && req.method !== 'GET') {
             writes.push(`${req.method} ${pathname} ${await req.text()}`.trim());
-            if (req.method === 'DELETE') return new Response(null, { status: 204 });
+            if (req.method !== 'PUT') return new Response(null, { status: 204 });
         }
+        if (readersDown && pathname === '/workspace/notebooks/1/sharing')
+            return new Response(null, { status: 503 });
         const workspace = WORKSPACE[pathname];
         if (workspace) return Response.json(workspace);
         return new Response(null, { status: 404 });
@@ -262,7 +270,16 @@ test('ответы, зависящие от прав доступа, не кеш
 
 test('настройки доступа собираются из читателей и ссылки', async () => {
     const res = await api('/api/sharing/get?notebookId=1');
-    expect(await res.json()).toEqual({ readers: [], link_token: SHARE });
+    expect(await res.json()).toEqual({ readers: READERS, link_token: SHARE });
+});
+
+test('без списка читателей ссылка остаётся доступной, а записанное изменение — успехом', async () => {
+    readersDown = true;
+    const settings = await api('/api/sharing/get?notebookId=1');
+    const updated = await sent('/api/sharing/update', { login: 'anna_k', role: null });
+    readersDown = false;
+    expect(await settings.json()).toEqual({ readers: null, link_token: SHARE });
+    expect(updated.body).toEqual({ readers: null });
 });
 
 /** Запросы записи, дошедшие до Workspace за один вызов BFF, и ответ BFF */
@@ -275,7 +292,7 @@ const sent = async (path: string, body: object) => {
 test('каждая запись доступа уходит в Workspace одним запросом только о себе', async () => {
     expect(await sent('/api/sharing/update', { login: 'anna_k', role: 'commenter' })).toEqual({
         writes: ['PATCH /workspace/notebooks/1/sharing {"login":"anna_k","role":"commenter"}'],
-        body: { readers: [] },
+        body: { readers: READERS },
     });
     expect(await sent('/api/sharing/update', { login: 'anna_k', role: null })).toMatchObject({
         writes: ['PATCH /workspace/notebooks/1/sharing {"login":"anna_k","role":null}'],

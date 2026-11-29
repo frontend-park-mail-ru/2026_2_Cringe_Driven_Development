@@ -121,7 +121,7 @@ export type Go = {
     ): Promise<NotebookContentChange>;
     removeCell(id: number, cellId: string, hash: string): Promise<NotebookContentChange>;
     getReaders(id: number): Promise<NotebookReaders>;
-    updateReader(id: number, body: NotebookReaderInput): Promise<NotebookReaders>;
+    updateReader(id: number, body: NotebookReaderInput): Promise<void>;
     getPublicLink(id: number): Promise<PublicLink>;
     createPublicLink(id: number): Promise<{ link_token: string }>;
     deletePublicLink(id: number): Promise<void>;
@@ -325,7 +325,7 @@ export function createGo(session: Session): Go {
                 [200],
                 readersResponse,
             ),
-        updateReader: async (id, body) =>
+        updateReader: async (id, body) => {
             unwrap(
                 await call((init) =>
                     workspaceRequest('PATCH', '/notebooks/{id}/sharing', {
@@ -335,9 +335,9 @@ export function createGo(session: Session): Go {
                         init,
                     }),
                 ),
-                [200],
-                readersResponse,
-            ),
+                [204],
+            );
+        },
         getPublicLink: async (id) =>
             unwrap(
                 await call((init) =>
@@ -368,8 +368,7 @@ export function createGo(session: Session): Go {
                         init,
                     }),
                 ),
-                // тело не читается: спека ещё не закрепила, 204 это или 200
-                [200, 204],
+                [204],
             );
         },
         getSharedNotebook: async (token) =>

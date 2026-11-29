@@ -142,13 +142,9 @@ export type ShareRole = 'viewer' | 'commenter';
 
 /** Пользователь с доступом к блокноту. */
 export interface NotebookReader {
-    id: number;
     login: string;
     role: ShareRole;
 }
-
-// Формы шеринга опережают spec/workspace: методы и пути — из описания backend#184, имена полей и
-// ответы выбраны фронтом. Сверить, когда спека появится в backend.
 
 /** Персональный доступ к блокноту: `GET` и `PATCH /notebooks/{id}/sharing`. */
 export interface NotebookReaders {
@@ -161,7 +157,10 @@ export interface PublicLink {
 }
 
 /** Настройки доступа для диалога: BFF собирает их из читателей и ссылки. */
-export interface NotebookSharing extends NotebookReaders, PublicLink {}
+export interface NotebookSharing extends PublicLink {
+    /** `null` — список прочитать не удалось, ссылкой при этом можно управлять */
+    readers: NotebookReader[] | null;
+}
 
 /** Изменение доступа одного пользователя; `role` `null` — забрать доступ. */
 export interface NotebookReaderInput {
@@ -596,10 +595,7 @@ export type WorkspacePaths = {
         PATCH: {
             params: { path: Id };
             body: Json<NotebookReaderInput>;
-            responses: { 200: NotebookReaders } & Errors<
-                400 | 401 | 403 | 404 | 500 | 503 | 504,
-                Error
-            >;
+            responses: { 204: undefined } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
         };
     };
     '/notebooks/{id}/public-link': {
