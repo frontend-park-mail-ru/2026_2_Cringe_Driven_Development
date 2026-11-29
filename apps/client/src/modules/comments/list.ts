@@ -24,13 +24,41 @@ export function prependOlder(list: readonly Comment[], items: readonly Comment[]
 }
 
 /**
- * Своё новое сообщение — в конец ленты.
+ * Своё новое сообщение — в конец ленты; уже пришедшее опросом не дублируется.
  * @param list текущая лента
  * @param comment созданное сообщение
  * @returns лента с сообщением
  */
 export function append(list: readonly Comment[], comment: Comment): Comment[] {
-    return [...list, comment];
+    return [...remove(list, comment.id), comment];
+}
+
+/** Порядок ленты: по дате, при равной — по id. */
+const isBefore = (a: Comment, b: Comment): boolean =>
+    (Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id) < 0;
+
+/**
+ * Свежая первая страница в ленту: новые, изменённые и удалённые в её пределах. Загруженные более
+ * ранние сообщения остаются. Без общих сообщений между ними мог быть пропуск, поэтому лента
+ * начинается заново со свежей страницы.
+ * @param list текущая лента
+ * @param cursor её продолжение к более ранним
+ * @param page первая страница Go
+ * @returns лента и продолжение
+ */
+export function mergeLatest(
+    list: readonly Comment[],
+    cursor: string | null,
+    page: { items: readonly Comment[]; next_cursor: string | null },
+): { items: Comment[]; cursor: string | null } {
+    const fresh = fromPage(page.items);
+    const whole = { items: fresh, cursor: page.next_cursor };
+    const ids = new Set(fresh.map((item) => item.id));
+    const oldest = fresh[0];
+    if (page.next_cursor === null || !oldest || !list.some((item) => ids.has(item.id)))
+        return whole;
+    const older = list.filter((item) => !ids.has(item.id) && isBefore(item, oldest));
+    return older.length > 0 ? { items: [...older, ...fresh], cursor } : whole;
 }
 
 /**
