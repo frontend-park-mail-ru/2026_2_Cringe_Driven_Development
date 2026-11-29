@@ -30,7 +30,13 @@ export async function readOnlineConf(
     }
     return {
         ...onlineConfReader(values, assertCurrent),
-        notebook_max_cells: values.notebook_max_cells,
-        notebook_run_all: values.notebook_run_all,
+        get notebook_max_cells() {
+            assertCurrent();
+            return values.notebook_max_cells;
+        },
+        get notebook_run_all() {
+            assertCurrent();
+            return values.notebook_run_all;
+        },
     };
 }

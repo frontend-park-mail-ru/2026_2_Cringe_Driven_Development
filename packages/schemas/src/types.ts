@@ -618,8 +618,8 @@ export type OnlineConfMe = OnlineConfValues & OnlineConfNotebookSettings;
 
 /** Ответ OnlineConf для BFF: словари разделены по назначению, ограничения вычислены сервисом. */
 export type OnlineConfProductSettings = OnlineConfNotebookSettings & {
-    frontend: OnlineConfValues;
-    bff: OnlineConfValues;
+    frontend?: OnlineConfValues;
+    bff?: OnlineConfValues;
 };
 
 /** Пользователь в карточке OnlineConf: ID и логин, подтверждённые Identity. */

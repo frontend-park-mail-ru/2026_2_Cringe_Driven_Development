@@ -10,7 +10,11 @@ import { GoError } from './go/errors.ts';
  * @param values исходные решения и конфиги
  * @param scope допустимый скоуп
  */
-function scopeOnlineConf(values: OnlineConfValues, scope: 'frontend' | 'bff'): OnlineConfValues {
+function scopeOnlineConf(
+    values: OnlineConfValues | undefined,
+    scope: 'frontend' | 'bff',
+): OnlineConfValues {
+    if (!values) return { flags: {}, configs: {} };
     const prefix = `${scope}.`;
     return {
         flags: Object.fromEntries(

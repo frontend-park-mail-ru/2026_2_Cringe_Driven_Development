@@ -52,3 +52,17 @@ test('Invalid flags and unavailable settings do not produce an empty snapshot', 
     await expect(readFrontendOnlineConf(go)).rejects.toBe(failure);
     await expect(readBffOnlineConf(go)).rejects.toBe(failure);
 });
+
+test('Go response from the pinned contract keeps notebook settings available', async () => {
+    const settings = { notebook_max_cells: 12, notebook_run_all: false };
+    const parsed = onlineConfMeResponse(settings);
+    if (!parsed.success) throw new Error('expected valid notebook settings');
+    const go = { getOnlineConfMe: async () => parsed.data };
+    const client = { ...settings, flags: {}, configs: {} };
+
+    expect(await readFrontendOnlineConf(go)).toEqual(client);
+    expect(await loadSettings(go)).toEqual(client);
+    const server = await readBffOnlineConf(go);
+    expect(server.getFlag('bff.new_flag')).toBeUndefined();
+    expect(server.getConfig('bff.new_config', Array.isArray)).toBeUndefined();
+});

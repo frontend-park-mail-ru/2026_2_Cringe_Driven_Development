@@ -11,6 +11,7 @@ import {
     number,
     object,
     oneOf,
+    optional,
     onlineConfCard,
     onlineConfEvaluation,
     onlineConfFlags,
@@ -275,8 +276,8 @@ const onlineConfValues = object({ flags: onlineConfFlags, configs: record });
 /** Представления для BFF и клиента и готовые ограничения блокнота. */
 export const onlineConfMeResponse: Validator<OnlineConfProductSettings> = validator(
     object({
-        frontend: onlineConfValues,
-        bff: onlineConfValues,
+        frontend: optional(onlineConfValues),
+        bff: optional(onlineConfValues),
         notebook_max_cells: int({ min: 1, max: 1000 }),
         notebook_run_all: boolean,
     }),
