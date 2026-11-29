@@ -11,7 +11,6 @@ import {
     number,
     object,
     oneOf,
-    optional,
     onlineConfCard,
     onlineConfEvaluation,
     onlineConfFlags,
@@ -41,8 +40,9 @@ import type {
     OnlineConfCard,
     OnlineConfEvaluation,
     OnlineConfList,
-    OnlineConfProductSettings,
+    OnlineConfNotebookSettings,
     OnlineConfUser,
+    OnlineConfValues,
     RuntimeBatchExecution,
     RuntimeEventsResponse,
     RuntimeExecution,
@@ -329,13 +329,14 @@ export const onlineConfCardResponse: Validator<OnlineConfCard> = validator(onlin
 export const onlineConfEvaluationResponse: Validator<OnlineConfEvaluation> =
     validator(onlineConfEvaluation);
 
-const onlineConfValues = object({ flags: onlineConfFlags, configs: record });
+/** Словари скоупа. Оба словаря обязательны, в том числе когда в них нет ключей. */
+export const onlineConfScopeResponse: Validator<OnlineConfValues> = validator(
+    object({ flags: onlineConfFlags, configs: record }, 'strict'),
+);
 
-/** Представления для BFF и клиента и готовые ограничения блокнота. */
-export const onlineConfMeResponse: Validator<OnlineConfProductSettings> = validator(
+/** Вычисленные ограничения блокнота для пользователя сессии. */
+export const onlineConfMeResponse: Validator<OnlineConfNotebookSettings> = validator(
     object({
-        frontend: optional(onlineConfValues),
-        bff: optional(onlineConfValues),
         notebook_max_cells: int({ min: 1, max: 1000 }),
         notebook_run_all: boolean,
     }),
