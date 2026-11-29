@@ -8,7 +8,16 @@ import { changeCount, closeThread, setCount } from '@stores/comments';
 import { hideSnackbar, showSnackbar } from '@stores/snackbar';
 import { deleteComment, editComment, loadComments, sendComment } from './actions';
 import { Field } from './Field';
-import { append, fromPage, mergeLatest, prependOlder, remove, replace, type Comment } from './list';
+import {
+    alreadyCounted,
+    append,
+    fromPage,
+    mergeLatest,
+    prependOlder,
+    remove,
+    replace,
+    type Comment,
+} from './list';
 import { Message } from './Message';
 import styles from './Thread.module.css';
 
@@ -57,6 +66,8 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
     const sendingRef = useRef(false);
     /** Растёт после своей отправки, правки и удаления: ответ опроса, начатого раньше, устарел */
     const versionRef = useRef(0);
+    /** Лента, по которой выставлен счётчик: обработчики после `await` держат прежний `feed` */
+    const feedRef = useRef(feed);
     const fieldId = `comment-field-${cellId}`;
 
     useEffect(() => {
@@ -128,6 +139,7 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
 
     // вся лента загружена — число на маркере известно точно
     useEffect(() => {
+        feedRef.current = feed;
         if (feed.status === 'ready' && feed.cursor === null) setCount(cellId, feed.items.length);
     }, [feed, cellId]);
 
@@ -191,6 +203,13 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
         );
     };
 
+    /** Счётчик после своего действия; закрытый тред помнит свою последнюю ленту */
+    const count = (id: number, delta: 1 | -1) => {
+        const current = feedRef.current;
+        if (current.status === 'ready' && alreadyCounted(current, id, delta)) return;
+        changeCount(cellId, delta);
+    };
+
     const send = async (text: string): Promise<void> => {
         if (sendingRef.current) return;
         sendingRef.current = true;
@@ -199,7 +218,7 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
         try {
             const comment = await sendComment(notebookId, cellId, text);
             versionRef.current += 1;
-            changeCount(cellId, 1);
+            count(comment.id, 1);
             if (!aliveRef.current) return;
             setFeed((current) =>
                 current.status === 'ready'
@@ -241,7 +260,7 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
         try {
             await deleteComment(notebookId, cellId, comment.id);
             versionRef.current += 1;
-            changeCount(cellId, -1);
+            count(comment.id, -1);
             if (aliveRef.current) {
                 setFeed((current) =>
                     current.status === 'ready'

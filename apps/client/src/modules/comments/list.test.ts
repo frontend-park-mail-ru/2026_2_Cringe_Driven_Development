@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { append, mergeLatest, type Comment } from './list';
+import { alreadyCounted, append, mergeLatest, type Comment } from './list';
 
 /** Сообщение: чем больше id, тем новее */
 const at = (id: number, text = `t${id}`): Comment => ({
@@ -49,4 +49,16 @@ test('without overlap the list restarts from the fresh page, so no gap is hidden
 
 test('own message already delivered by a poll is not duplicated', () => {
     expect(append([at(1), at(2)], at(2)).map((item) => item.id)).toEqual([1, 2]);
+});
+
+test('own send or delete already seen by a poll in a complete list is not counted twice', () => {
+    const complete = { items: [at(1), at(2)], cursor: null };
+    expect(alreadyCounted(complete, 2, 1)).toBe(true);
+    expect(alreadyCounted(complete, 3, 1)).toBe(false);
+    expect(alreadyCounted(complete, 3, -1)).toBe(true);
+    expect(alreadyCounted(complete, 2, -1)).toBe(false);
+    // неполная лента счётчик не задаёт: своё действие считается всегда
+    const partial = { items: [at(2)], cursor: 'older' };
+    expect(alreadyCounted(partial, 2, 1)).toBe(false);
+    expect(alreadyCounted(partial, 3, -1)).toBe(false);
 });

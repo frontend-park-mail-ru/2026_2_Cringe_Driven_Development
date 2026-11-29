@@ -62,6 +62,22 @@ export function mergeLatest(
 }
 
 /**
+ * Учтено ли своё действие в точном числе: опрос мог принести его раньше ответа на запрос, а полная
+ * лента уже задала по нему счётчик.
+ * @param feed лента треда и её продолжение
+ * @param id своё сообщение
+ * @param delta +1 — отправлено, −1 — удалено
+ * @returns true — счётчик менять не нужно
+ */
+export function alreadyCounted(
+    feed: { items: readonly Comment[]; cursor: string | null },
+    id: number,
+    delta: 1 | -1,
+): boolean {
+    return feed.cursor === null && feed.items.some((item) => item.id === id) === (delta === 1);
+}
+
+/**
  * Сообщение после правки вместо прежнего.
  * @param list текущая лента
  * @param comment ответ Go на правку
