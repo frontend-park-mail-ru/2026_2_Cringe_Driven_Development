@@ -112,7 +112,7 @@ interface CellProps {
     locked: boolean;
     /** Ячейка только что создана: Markdown сразу открывается для ввода */
     startEditing?: boolean;
-    /** Тач-устройство: только просмотр, без редактирования и структурных действий */
+    /** Только просмотр, без редактирования и структурных действий */
     readOnly?: boolean;
     onInput: (text: string, composing: boolean) => void;
     /** Вставка из буфера обмена: страница может заменить её помещающейся частью */
@@ -133,6 +133,12 @@ interface CellProps {
     run?: 'running' | 'failed';
     /** Совпадения поиска по блокноту в исходнике ячейки */
     marks?: readonly SourceMark[];
+    /** Кнопка комментариев в панели ячейки; при только просмотре панель только с ней */
+    onComment?: () => void;
+    /** Тред комментариев ячейки открыт: панель видна, кнопка нажата */
+    commentsOpen?: boolean;
+    /** Панель при просмотре появляется у выбранной ячейки, а не видна всегда, как на таче */
+    hoverActions?: boolean;
 }
 
 /**
@@ -165,6 +171,9 @@ export function Cell({
     below,
     run,
     marks = NO_MARKS,
+    onComment,
+    commentsOpen = false,
+    hoverActions = false,
 }: CellProps) {
     const isCode = cell.kind === 'code';
     const isRaw = cell.kind === 'raw';
@@ -299,6 +308,7 @@ export function Cell({
                 isCode && styles.code,
                 run && styles[run],
                 selected && styles.selected,
+                commentsOpen && styles.commentsOpen,
                 tooLarge && styles.tooLarge,
             )}
             onMouseDown={(event) => {
@@ -353,10 +363,11 @@ export function Cell({
                         onFocus={onFocus}
                     >
                         {text ? (
-                            <Python key="code" source={text} />
+                            <Python key="code" source={text} marks={marks} />
                         ) : (
                             <span key="empty" className={styles.empty}>
-                                {placeholder}
+                                {/* читателю писать нечего: подсказка редактора не нужна */}
+                                {readOnly ? null : placeholder}
                             </span>
                         )}
                     </pre>
@@ -417,7 +428,8 @@ export function Cell({
                             <Markdown key="markdown" source={text} />
                         ) : (
                             <span key="empty" className={styles.empty}>
-                                {placeholder}
+                                {/* читателю писать нечего: подсказка редактора не нужна */}
+                                {readOnly ? null : placeholder}
                             </span>
                         )}
                     </div>
@@ -445,32 +457,54 @@ export function Cell({
                     </div>
                 )}
             </div>
-            {!readOnly && (
-                <div key="actions" className={styles.actions}>
-                    <IconButton
-                        key="up"
-                        icon="up"
-                        label="Переместить ячейку выше"
-                        className={styles.action}
-                        disabled={locked || !canMoveUp}
-                        onClick={onMoveUp}
-                    />
-                    <IconButton
-                        key="down"
-                        icon="down"
-                        label="Переместить ячейку ниже"
-                        className={styles.action}
-                        disabled={locked || !canMoveDown}
-                        onClick={onMoveDown}
-                    />
-                    <IconButton
-                        key="delete"
-                        icon="trash"
-                        label="Удалить ячейку"
-                        className={clsx(styles.action, styles.delete)}
-                        disabled={locked}
-                        onClick={onDelete}
-                    />
+            {(!readOnly || onComment) && (
+                <div
+                    key="actions"
+                    className={clsx(styles.actions, readOnly && !hoverActions && styles.touch)}
+                >
+                    {onComment && (
+                        // по атрибуту тред узнаёт свою кнопку: нажатие на неё — не клик вне треда
+                        <span key="comment" className={styles.toggle} data-comment-toggle={cell.id}>
+                            <IconButton
+                                icon="comment"
+                                label={commentsOpen ? 'Скрыть комментарии' : 'Комментарии к ячейке'}
+                                className={clsx(
+                                    styles.action,
+                                    styles.comment,
+                                    commentsOpen && styles.pressed,
+                                )}
+                                onClick={onComment}
+                            />
+                        </span>
+                    )}
+                    {!readOnly && (
+                        <>
+                            <IconButton
+                                key="up"
+                                icon="up"
+                                label="Переместить ячейку выше"
+                                className={styles.action}
+                                disabled={locked || !canMoveUp}
+                                onClick={onMoveUp}
+                            />
+                            <IconButton
+                                key="down"
+                                icon="down"
+                                label="Переместить ячейку ниже"
+                                className={styles.action}
+                                disabled={locked || !canMoveDown}
+                                onClick={onMoveDown}
+                            />
+                            <IconButton
+                                key="delete"
+                                icon="trash"
+                                label="Удалить ячейку"
+                                className={clsx(styles.action, styles.delete)}
+                                disabled={locked}
+                                onClick={onDelete}
+                            />
+                        </>
+                    )}
                 </div>
             )}
         </div>

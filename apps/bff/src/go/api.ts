@@ -1,6 +1,9 @@
 import type {
     AddNotebookCellRequest,
     ChangeCurrentUserPasswordRequest,
+    Comment,
+    CommentPage,
+    CommentTextInput,
     ConfirmTwoFactorRequest,
     CreateNotebookRequest,
     Credentials,
@@ -18,7 +21,7 @@ import type {
     OnlineConfCreate,
     OnlineConfEvaluation,
     OnlineConfList,
-    OnlineConfMe,
+    OnlineConfProductSettings,
     OnlineConfPaths,
     OnlineConfUpdate,
     OnlineConfUser,
@@ -34,6 +37,9 @@ import type {
     TwoFactorSetupResponse,
     UpdateCurrentUserRequest,
     User,
+    NotebookReaderInput,
+    NotebookReaders,
+    PublicLink,
 } from '@cdd/schemas/types';
 
 import type { Session } from '../session/session.ts';
@@ -43,6 +49,8 @@ import {
     activeRuntimeSessionResponse,
     authResponse,
     cellChangeResponse,
+    commentPageResponse,
+    commentResponse,
     contentChangeResponse,
     interruptResponse,
     notebookContentResponse,
@@ -58,6 +66,9 @@ import {
     runtimeExecutionResponse,
     runtimeQueueResponse,
     runtimeSessionResponse,
+    createdLinkResponse,
+    publicLinkResponse,
+    readersResponse,
     stoppedResponse,
     twoFactorSetupResponse,
     userResponse,
@@ -109,6 +120,22 @@ export type Go = {
         body: MoveNotebookCellRequest,
     ): Promise<NotebookContentChange>;
     removeCell(id: number, cellId: string, hash: string): Promise<NotebookContentChange>;
+    getReaders(id: number): Promise<NotebookReaders>;
+    updateReader(id: number, body: NotebookReaderInput): Promise<void>;
+    getPublicLink(id: number): Promise<PublicLink>;
+    createPublicLink(id: number): Promise<{ link_token: string }>;
+    deletePublicLink(id: number): Promise<void>;
+    getSharedNotebook(token: string): Promise<Notebook>;
+    getSharedNotebookContent(token: string): Promise<NotebookContent>;
+    listComments(id: number, cellId: string, query: { cursor?: string }): Promise<CommentPage>;
+    createComment(id: number, cellId: string, body: CommentTextInput): Promise<Comment>;
+    updateComment(
+        id: number,
+        cellId: string,
+        commentId: number,
+        body: CommentTextInput,
+    ): Promise<Comment>;
+    deleteComment(id: number, cellId: string, commentId: number): Promise<void>;
     deleteNotebook(id: number): Promise<void>;
     renameNotebook(id: number, name: string): Promise<Notebook>;
     logout(): Promise<ServerRevocation>;
@@ -143,7 +170,7 @@ export type Go = {
     resolveOnlineConfUser(
         query: OnlineConfPaths['/admin/users/resolve']['GET']['params']['query'],
     ): Promise<OnlineConfUser>;
-    getOnlineConfMe(): Promise<OnlineConfMe>;
+    getOnlineConfMe(): Promise<OnlineConfProductSettings>;
 };
 
 /**
@@ -287,6 +314,141 @@ export function createGo(session: Session): Go {
                 [200],
                 contentChangeResponse,
             ),
+        getReaders: async (id) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/notebooks/{id}/sharing', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [200],
+                readersResponse,
+            ),
+        updateReader: async (id, body) => {
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('PATCH', '/notebooks/{id}/sharing', {
+                        params: { path: { id } },
+                        contentType: 'application/json',
+                        body,
+                        init,
+                    }),
+                ),
+                [204],
+            );
+        },
+        getPublicLink: async (id) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/notebooks/{id}/public-link', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [200],
+                publicLinkResponse,
+            ),
+        createPublicLink: async (id) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('PUT', '/notebooks/{id}/public-link', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [200],
+                createdLinkResponse,
+            ),
+        deletePublicLink: async (id) => {
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('DELETE', '/notebooks/{id}/public-link', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [204],
+            );
+        },
+        getSharedNotebook: async (token) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/shared/{token}', {
+                        params: { path: { token } },
+                        init,
+                    }),
+                ),
+                [200],
+                notebookResponse,
+            ),
+        getSharedNotebookContent: async (token) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/shared/{token}/content', {
+                        params: { path: { token } },
+                        init,
+                    }),
+                ),
+                [200],
+                notebookContentResponse,
+            ),
+        listComments: async (id, cellId, query) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/notebooks/{id}/content/cells/{cell_id}/comments', {
+                        params: { path: { id, cell_id: cellId }, query },
+                        init,
+                    }),
+                ),
+                [200],
+                commentPageResponse,
+            ),
+        createComment: async (id, cellId, body) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('POST', '/notebooks/{id}/content/cells/{cell_id}/comments', {
+                        params: { path: { id, cell_id: cellId } },
+                        contentType: 'application/json',
+                        body,
+                        init,
+                    }),
+                ),
+                [201],
+                commentResponse,
+            ),
+        updateComment: async (id, cellId, commentId, body) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest(
+                        'PATCH',
+                        '/notebooks/{id}/content/cells/{cell_id}/comments/{comment_id}',
+                        {
+                            params: { path: { id, cell_id: cellId, comment_id: commentId } },
+                            contentType: 'application/json',
+                            body,
+                            init,
+                        },
+                    ),
+                ),
+                [200],
+                commentResponse,
+            ),
+        deleteComment: async (id, cellId, commentId) => {
+            unwrap(
+                await call((init) =>
+                    workspaceRequest(
+                        'DELETE',
+                        '/notebooks/{id}/content/cells/{cell_id}/comments/{comment_id}',
+                        {
+                            params: { path: { id, cell_id: cellId, comment_id: commentId } },
+                            init,
+                        },
+                    ),
+                ),
+                [204],
+            );
+        },
         /** 204 без тела: JSON не читается. */
         deleteNotebook: async (id) => {
             unwrap(

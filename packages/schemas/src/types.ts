@@ -92,8 +92,15 @@ export interface Error {
         | 'two_factor_required'
         | 'invalid_totp'
         | 'invalid_current_password'
-        | 'rate_limited';
+        | 'rate_limited'
+        | 'onlineconf_unavailable'
+        | 'unknown_login'
+        | 'dependency_unavailable'
+        | 'deadline_exceeded'
+        | 'conflict'
+        | 'runtime_not_ready';
     message: string;
+    request_id?: string;
 }
 
 /** Ошибка операций профиля. */
@@ -120,6 +127,47 @@ export interface Cell {
     source: string;
 }
 
+/** Права текущего посетителя на блокнот. */
+export interface NotebookAccess {
+    is_owner: boolean;
+    can_edit: boolean;
+    can_manage_sharing: boolean;
+    /** Писать комментарии, править и удалять свои; чужие удаляет только владелец */
+    can_comment: boolean;
+    can_clone: boolean;
+}
+
+/** Роль адресного читателя: `viewer` читает, `commenter` ещё и комментирует. */
+export type ShareRole = 'viewer' | 'commenter';
+
+/** Пользователь с доступом к блокноту. */
+export interface NotebookReader {
+    login: string;
+    role: ShareRole;
+}
+
+/** Персональный доступ к блокноту: `GET` и `PATCH /notebooks/{id}/sharing`. */
+export interface NotebookReaders {
+    readers: NotebookReader[];
+}
+
+/** Публичная ссылка блокнота; `link_token` `null` — ссылки нет. */
+export interface PublicLink {
+    link_token: string | null;
+}
+
+/** Настройки доступа для диалога: BFF собирает их из читателей и ссылки. */
+export interface NotebookSharing extends PublicLink {
+    /** `null` — список прочитать не удалось, ссылкой при этом можно управлять */
+    readers: NotebookReader[] | null;
+}
+
+/** Изменение доступа одного пользователя; `role` `null` — забрать доступ. */
+export interface NotebookReaderInput {
+    login: string;
+    role: ShareRole | null;
+}
+
 /** Блокнот. */
 export interface Notebook {
     id: number;
@@ -127,6 +175,9 @@ export interface Notebook {
     cells: Cell[];
     created_at: string;
     updated_at: string;
+    access: NotebookAccess;
+    /** Число комментариев по id ячейки; ячеек без комментариев нет (backend#134) */
+    cell_comments_count: Record<string, number>;
 }
 
 /** Блокнот в списке. */
@@ -361,10 +412,62 @@ export interface RuntimeEventsResponse {
     has_more: boolean;
 }
 
+/** Автор комментария. */
+export interface CommentAuthor {
+    id: number;
+    login: string;
+    /** Публичный URL аватара; null — аватара нет (backend#137) */
+    avatar_url: string | null;
+}
+
+/** Комментарий к ячейке: `can_edit` и `can_delete` — права текущего пользователя. */
+export interface Comment {
+    id: number;
+    notebook_id: number;
+    cell_id: string;
+    author: CommentAuthor;
+    text: string;
+    created_at: string;
+    updated_at: string;
+    can_edit: boolean;
+    can_delete: boolean;
+}
+
+/** Страница ленты комментариев ячейки: новые первыми. */
+export interface CommentPage {
+    items: Comment[];
+    next_cursor: string | null;
+}
+
+/** Текст комментария. */
+export interface CommentTextInput {
+    text: string;
+}
+
+/** Ошибка комментариев. */
+export interface CommentError {
+    code:
+        | 'validation_error'
+        | 'unauthorized'
+        | 's2s_forbidden'
+        | 'not_found'
+        | 'forbidden'
+        | 'internal';
+    message: string;
+}
+
+/** Параметры ленты комментариев. */
+export type ListCommentsParams = {
+    limit?: number;
+    cursor?: string;
+};
+
 type Json<T> = { 'application/json': T };
 type Errors<S extends number, E> = { [K in S]: E };
 type Id = { id: number };
 type RuntimeId = { id: string };
+type CellPath = Id & { cell_id: string };
+type CommentPath = CellPath & { comment_id: number };
 type IfMatch = { 'If-Match': string };
 type RuntimeErrors = Errors<400 | 401 | 403 | 404 | 500, Error> & { 503: RuntimeError };
 type RuntimeConflictErrors = RuntimeErrors & { 409: RuntimeError };
@@ -436,21 +539,12 @@ export type IdentityPaths = {
     };
 };
 
-type WorkspaceNotebook = Notebook & {
-    access: {
-        is_owner: boolean;
-        can_edit: boolean;
-        can_manage_sharing: boolean;
-        can_clone: boolean;
-    };
-};
-
 /** Карта операций Workspace. */
 export type WorkspacePaths = {
     '/notebooks/{id}/clone': {
         POST: {
             params: { path: Id };
-            responses: { 201: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 201: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
     };
     '/notebooks': {
@@ -460,18 +554,18 @@ export type WorkspacePaths = {
         };
         POST: {
             body: Json<CreateNotebookRequest>;
-            responses: { 201: WorkspaceNotebook } & Errors<400 | 401 | 403 | 500, Error>;
+            responses: { 201: Notebook } & Errors<400 | 401 | 403 | 500, Error>;
         };
     };
     '/notebooks/{id}': {
         GET: {
             params: { path: Id };
-            responses: { 200: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
         PATCH: {
             params: { path: Id };
             body: Json<{ name: string }>;
-            responses: { 200: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
         DELETE: {
             params: { path: Id };
@@ -487,6 +581,52 @@ export type WorkspacePaths = {
             responses: { 200: NotebookContent } & Errors<
                 400 | 401 | 403 | 404 | 500,
                 NotebookEditingError
+            >;
+        };
+    };
+    '/notebooks/{id}/sharing': {
+        GET: {
+            params: { path: Id };
+            responses: { 200: NotebookReaders } & Errors<
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
+            >;
+        };
+        PATCH: {
+            params: { path: Id };
+            body: Json<NotebookReaderInput>;
+            responses: { 204: undefined } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
+        };
+    };
+    '/notebooks/{id}/public-link': {
+        GET: {
+            params: { path: Id };
+            responses: { 200: PublicLink } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
+        };
+        PUT: {
+            params: { path: Id };
+            responses: { 200: { link_token: string } } & Errors<
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
+            >;
+        };
+        DELETE: {
+            params: { path: Id };
+            responses: { 204: undefined } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
+        };
+    };
+    '/shared/{token}': {
+        GET: {
+            params: { path: { token: string } };
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
+        };
+    };
+    '/shared/{token}/content': {
+        GET: {
+            params: { path: { token: string } };
+            responses: { 200: NotebookContent } & Errors<
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
             >;
         };
     };
@@ -525,6 +665,28 @@ export type WorkspacePaths = {
                 400 | 401 | 403 | 404 | 409 | 500,
                 NotebookEditingError
             >;
+        };
+    };
+    '/notebooks/{id}/content/cells/{cell_id}/comments': {
+        GET: {
+            params: { path: CellPath; query?: ListCommentsParams };
+            responses: { 200: CommentPage } & Errors<400 | 401 | 403 | 404 | 500, CommentError>;
+        };
+        POST: {
+            params: { path: CellPath };
+            body: Json<CommentTextInput>;
+            responses: { 201: Comment } & Errors<400 | 401 | 403 | 404 | 413 | 500, CommentError>;
+        };
+    };
+    '/notebooks/{id}/content/cells/{cell_id}/comments/{comment_id}': {
+        PATCH: {
+            params: { path: CommentPath };
+            body: Json<CommentTextInput>;
+            responses: { 200: Comment } & Errors<400 | 401 | 403 | 404 | 413 | 500, CommentError>;
+        };
+        DELETE: {
+            params: { path: CommentPath };
+            responses: { 204: undefined } & Errors<400 | 401 | 403 | 404 | 500, CommentError>;
         };
     };
     '/notebooks/{id}/runtime-sessions': {
@@ -601,11 +763,26 @@ export type WorkspacePaths = {
 /** Scope ключа OnlineConf. */
 export type OnlineConfScope = 'frontend' | 'bff' | 'identity' | 'workspace';
 
+/** Решения флагов и значения JSON для текущего пользователя, по полному имени ключа. */
+export type OnlineConfValues = {
+    flags: Record<string, boolean>;
+    configs: Record<string, unknown>;
+};
+
 /**
  * Публичные настройки продукта для пользователя сессии (`ProductSettings`, backend#158): лимит
  * ячеек и решение флага «Запустить всё»; оба поля обязательны.
  */
-export type OnlineConfMe = { notebook_max_cells: number; notebook_run_all: boolean };
+export type OnlineConfNotebookSettings = { notebook_max_cells: number; notebook_run_all: boolean };
+
+/** Настройки из BFF для браузера: клиентские ключи и вычисленные ограничения блокнота. */
+export type OnlineConfMe = OnlineConfValues & OnlineConfNotebookSettings;
+
+/** Ответ OnlineConf для BFF: словари разделены по назначению, ограничения вычислены сервисом. */
+export type OnlineConfProductSettings = OnlineConfNotebookSettings & {
+    frontend?: OnlineConfValues;
+    bff?: OnlineConfValues;
+};
 
 /** Пользователь в карточке OnlineConf: ID и логин, подтверждённые Identity. */
 export interface OnlineConfUser {
@@ -750,5 +927,7 @@ export type OnlineConfPaths = {
             responses: { 200: OnlineConfUser } & OnlineConfErrors<400 | 404>;
         };
     };
-    '/api/v1/onlineconf/me': { GET: { responses: { 200: OnlineConfMe } & OnlineConfErrors } };
+    '/api/v1/onlineconf/me': {
+        GET: { responses: { 200: OnlineConfProductSettings } & OnlineConfErrors };
+    };
 };

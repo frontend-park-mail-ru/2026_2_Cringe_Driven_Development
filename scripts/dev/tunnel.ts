@@ -28,6 +28,11 @@ const services = [
     },
 ] as const;
 const HEALTH_TIMEOUT_MS = 15_000;
+const MOCK_PORT = 8090;
+/** DEV_WORKSPACE_MOCK=1: Workspace — локальный мок, в туннель и проверки он не входит */
+const mocked = process.env.DEV_WORKSPACE_MOCK === '1';
+const tunneled = services.filter(({ variable }) => !(mocked && variable === 'WORKSPACE_API_URL'));
+const names = mocked ? 'Identity и OnlineConf' : 'Identity, Workspace и OnlineConf';
 
 /** Сообщает причину и завершает запуск с ошибкой */
 function fail(message: string): never {
@@ -41,11 +46,11 @@ for (const name of required) {
 }
 const { DEV_TUNNEL_SSH_HOST: sshHost, DEV_TUNNEL_BACKEND_HOST: backendHost } = process.env;
 const env = { ...process.env };
-for (const { variable, host, port, prefix } of services) {
+for (const { variable, host, port, prefix } of tunneled) {
     env[variable] = `https://127.0.0.1:${port}${prefix}`;
     env[`${variable}_TLS_SERVER_NAME`] = host;
 }
-const endpoints = services.map(({ variable }) => {
+const endpoints = tunneled.map(({ variable }) => {
     const url = new URL(env[variable]!);
     let tls: ReturnType<typeof loadGoTls>;
     try {
@@ -57,7 +62,7 @@ const endpoints = services.map(({ variable }) => {
     return { url, tls };
 });
 
-for (const { port: PORT } of services) {
+for (const PORT of [...tunneled.map(({ port }) => port), ...(mocked ? [MOCK_PORT] : [])]) {
     // ExitOnForwardFailure тоже ловит занятый порт, но без понятной причины
     try {
         Bun.listen({ hostname: '127.0.0.1', port: PORT, socket: { data() {} } }).stop(true);
@@ -74,7 +79,7 @@ const ssh = Bun.spawn(
         'ExitOnForwardFailure=yes',
         '-o',
         'ServerAliveInterval=15',
-        ...services.flatMap(({ port, remotePort }) => [
+        ...tunneled.flatMap(({ port, remotePort }) => [
             '-L',
             `127.0.0.1:${port}:${backendHost}:${remotePort}`,
         ]),
@@ -107,15 +112,43 @@ if (!(await Promise.all(endpoints.map(waitHealth))).every(Boolean)) {
     ssh.kill();
     fail(
         sshAlive()
-            ? `Identity, Workspace или OnlineConf не ответил на /health за ${HEALTH_TIMEOUT_MS / 1000} с: проверьте DEV_TUNNEL_BACKEND_HOST`
+            ? `один из сервисов (${names}) не ответил на /health за ${HEALTH_TIMEOUT_MS / 1000} с: проверьте DEV_TUNNEL_BACKEND_HOST`
             : `SSH завершился с кодом ${ssh.exitCode}: проверьте доступ к ${sshHost}`,
     );
 }
 
-console.log(`dev:tunnel: Identity, Workspace и OnlineConf доступны через SSH`);
+console.log(`dev:tunnel: ${names} доступны через SSH`);
+const root = join(import.meta.dir, '../..');
+
+let mock: ReturnType<typeof Bun.spawn> | undefined;
+const devEnv = { ...env };
+if (mocked) {
+    const ready = Promise.withResolvers<boolean>();
+    mock = Bun.spawn(['bun', 'apps/bff/dev/workspace-mock.ts'], {
+        cwd: root,
+        env,
+        stdio: ['ignore', 'inherit', 'inherit'],
+        ipc(message) {
+            if (message === 'ready') ready.resolve(true);
+        },
+    });
+    process.on('exit', () => mock?.kill());
+    const started = await Promise.race([
+        ready.promise,
+        mock.exited.then(() => false),
+        Bun.sleep(HEALTH_TIMEOUT_MS).then(() => false),
+    ]);
+    if (!started) {
+        ssh.kill();
+        fail('мок Workspace не запустился: причина выше');
+    }
+    devEnv.WORKSPACE_API_URL = `http://127.0.0.1:${MOCK_PORT}/api/v1`;
+    delete devEnv.WORKSPACE_API_URL_TLS_SERVER_NAME;
+}
+
 const dev = Bun.spawn(['bun', 'run', 'dev'], {
-    cwd: join(import.meta.dir, '../..'),
-    env,
+    cwd: root,
+    env: devEnv,
     stdio: ['inherit', 'inherit', 'inherit'],
 });
 
@@ -133,15 +166,19 @@ process.on('SIGTERM', () => {
 const first = await Promise.race([
     dev.exited.then(() => 'dev' as const),
     ssh.exited.then(() => 'ssh' as const),
+    ...(mock ? [mock.exited.then(() => 'mock' as const)] : []),
 ]);
-if (first === 'ssh' && !interrupted) {
+if (first !== 'dev' && !interrupted) {
     console.error(
-        `dev:tunnel: SSH-туннель оборвался (${ssh.exitCode ?? ssh.signalCode}), останавливаю dev`,
+        first === 'ssh'
+            ? `dev:tunnel: SSH-туннель оборвался (${ssh.exitCode ?? ssh.signalCode}), останавливаю dev`
+            : `dev:tunnel: мок Workspace завершился (${mock?.exitCode ?? mock?.signalCode}), останавливаю dev`,
     );
     dev.kill();
+    ssh.kill();
     await dev.exited;
     process.exit(1);
 }
 ssh.kill();
-await ssh.exited;
+await Promise.all([ssh.exited, dev.exited]);
 process.exit(dev.exitCode ?? 1);

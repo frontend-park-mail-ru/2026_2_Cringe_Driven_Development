@@ -205,8 +205,9 @@ export function openNotebook(page: NotebookPageData): void {
     reset();
     const { id, name, created_at, updated_at, hash, cells } = page.notebook;
     const fresh = { hash, cells };
-    const kept = unsaved.get(id);
-    unsaved.delete(id);
+    // на чтение не восстанавливаем: черновики могли остаться от другого аккаунта этой вкладки
+    const kept = page.notebook.access.can_edit ? unsaved.get(id) : undefined;
+    if (kept) unsaved.delete(id);
     const changed = kept !== undefined && kept.confirmed.hash !== hash;
     set({
         ...empty(),

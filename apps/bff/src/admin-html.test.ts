@@ -12,10 +12,48 @@ const ACCESS: Record<string, () => Response> = {
     lost: () => Response.json({ code: 'unauthorized', message: 'session' }, { status: 401 }),
 };
 const accessCalls: string[] = [];
+let runtimeCalls = 0;
+let runtimeDown = false;
+/** Записи настроек доступа, дошедшие до Workspace */
+const writes: string[] = [];
+
+const META = {
+    id: 1,
+    name: 'n',
+    cells: [],
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    access: {
+        is_owner: false,
+        can_edit: false,
+        can_manage_sharing: false,
+        can_comment: false,
+        can_clone: false,
+    },
+    cell_comments_count: {},
+};
+const CONTENT = { hash: 'a'.repeat(64), cells: [] };
+const SHARE = 'a'.repeat(22);
+/** Пример ответа `GET sharing` из спеки */
+const READERS = [
+    { login: 'anna_k', role: 'viewer' },
+    { login: 'orbit_tutor', role: 'commenter' },
+];
+let readersDown = false;
+/** Ответы Workspace, зависящие от прав доступа */
+const WORKSPACE: Record<string, unknown> = {
+    '/workspace/notebooks/1': META,
+    '/workspace/notebooks/1/content': CONTENT,
+    '/workspace/notebooks/1/sharing': { readers: READERS },
+    '/workspace/notebooks/1/public-link': { link_token: SHARE },
+    [`/workspace/shared/${SHARE}`]: META,
+    [`/workspace/shared/${SHARE}/content`]: CONTENT,
+    '/workspace/runtime-sessions/active': { active_session: null },
+};
 
 const go = Bun.serve({
     port: 0,
-    fetch(req) {
+    async fetch(req) {
         const { pathname } = new URL(req.url);
         const token = req.headers.get('Authorization')?.replace('Bearer ', '') ?? '';
         if (pathname === '/oc/admin/access') {
@@ -27,6 +65,18 @@ const go = Bun.serve({
             return Response.json({ id: 1, login: 'u', avatar_url: null, has_2fa: false });
         }
         if (pathname === '/identity/auth/refresh') return new Response(null, { status: 401 });
+        if (pathname === '/workspace/runtime-sessions/active') {
+            runtimeCalls += 1;
+            if (runtimeDown) return new Response(null, { status: 503 });
+        }
+        if (/\/(sharing|public-link)$/.test(pathname) && req.method !== 'GET') {
+            writes.push(`${req.method} ${pathname} ${await req.text()}`.trim());
+            if (req.method !== 'PUT') return new Response(null, { status: 204 });
+        }
+        if (readersDown && pathname === '/workspace/notebooks/1/sharing')
+            return new Response(null, { status: 503 });
+        const workspace = WORKSPACE[pathname];
+        if (workspace) return Response.json(workspace);
         return new Response(null, { status: 404 });
     },
 });
@@ -171,4 +221,119 @@ test('users/me: конец сессии при проверке роли — 401
     });
     expect(res.status).toBe(401);
     expect(res.headers.getSetCookie().some((c) => c.includes('Max-Age=0'))).toBe(true);
+});
+
+/** Куда HTML-обработчик перенаправляет гостя. */
+const locationOf = async (path: string) =>
+    (
+        await fetch(new URL(path, bff.url), {
+            headers: { Accept: 'text/html' },
+            redirect: 'manual',
+        })
+    ).headers.get('Location');
+
+test('guest on a share link returns to it after login; other addresses carry no next', async () => {
+    const path = `/p/${'a'.repeat(22)}`;
+    expect(await locationOf(path)).toBe(`/login?next=${encodeURIComponent(path)}`);
+    // завершающий слэш — та же ссылка
+    const share = `/p/${'a'.repeat(22)}`;
+    expect(await locationOf(`${share}/`)).toBe(`/login?next=${encodeURIComponent(share)}`);
+    expect(await locationOf('/p/short')).toBe('/login');
+    expect(await locationOf('/notebooks/1')).toBe('/login');
+});
+
+const api = (path: string, body?: object) =>
+    fetch(`http://127.0.0.1:${bff.port}${path}`, {
+        method: body ? 'POST' : 'GET',
+        headers: {
+            'X-CSRF': '1',
+            Origin: 'https://app.test',
+            'Content-Type': 'application/json',
+            Cookie: cookies.user!,
+        },
+        body: body && JSON.stringify(body),
+    });
+
+test('ответы, зависящие от прав доступа, не кешируются', async () => {
+    for (const res of [
+        await api(`/api/shared/get?token=${SHARE}`),
+        await api('/api/notebooks/get?id=1'),
+        await api('/api/sharing/get?notebookId=1'),
+        await api('/api/sharing/update', { notebookId: 1, login: 'anna_k', role: null }),
+        await api('/api/sharing/link/create', { notebookId: 1 }),
+        await api('/api/sharing/link/delete', { notebookId: 1 }),
+    ]) {
+        expect(res.status).toBe(200);
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+    }
+});
+
+test('настройки доступа собираются из читателей и ссылки', async () => {
+    const res = await api('/api/sharing/get?notebookId=1');
+    expect(await res.json()).toEqual({ readers: READERS, link_token: SHARE });
+});
+
+test('без списка читателей ссылка остаётся доступной, а записанное изменение — успехом', async () => {
+    readersDown = true;
+    const settings = await api('/api/sharing/get?notebookId=1');
+    const updated = await sent('/api/sharing/update', { login: 'anna_k', role: null });
+    readersDown = false;
+    expect(await settings.json()).toEqual({ readers: null, link_token: SHARE });
+    expect(updated.body).toEqual({ readers: null });
+});
+
+/** Запросы записи, дошедшие до Workspace за один вызов BFF, и ответ BFF */
+const sent = async (path: string, body: object) => {
+    writes.length = 0;
+    const res = await api(path, { notebookId: 1, ...body });
+    return { writes: [...writes], body: await res.json() };
+};
+
+test('каждая запись доступа уходит в Workspace одним запросом только о себе', async () => {
+    expect(await sent('/api/sharing/update', { login: 'anna_k', role: 'commenter' })).toEqual({
+        writes: ['PATCH /workspace/notebooks/1/sharing {"login":"anna_k","role":"commenter"}'],
+        body: { readers: READERS },
+    });
+    expect(await sent('/api/sharing/update', { login: 'anna_k', role: null })).toMatchObject({
+        writes: ['PATCH /workspace/notebooks/1/sharing {"login":"anna_k","role":null}'],
+    });
+    expect(await sent('/api/sharing/link/create', {})).toEqual({
+        writes: ['PUT /workspace/notebooks/1/public-link'],
+        body: { link_token: SHARE },
+    });
+    expect(await sent('/api/sharing/link/delete', {})).toEqual({
+        writes: ['DELETE /workspace/notebooks/1/public-link'],
+        body: { link_token: null },
+    });
+});
+
+test('отказ в доступе тоже не кешируется', async () => {
+    for (const path of [
+        '/api/notebooks/get?id=2',
+        '/api/sharing/get?notebookId=2',
+        `/api/shared/get?token=${'b'.repeat(22)}`,
+    ]) {
+        const res = await api(path);
+        expect(res.status).toBe(404);
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+    }
+});
+
+test('читатель открывает документ без окружения, даже если оно недоступно', async () => {
+    runtimeDown = true;
+    runtimeCalls = 0;
+    const res = await api('/api/notebooks/get?id=1');
+    runtimeDown = false;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ active_session: null, runtime_queue: null });
+    expect(runtimeCalls).toBe(0);
+});
+
+test('владельцу окружение по-прежнему загружается', async () => {
+    META.access.is_owner = true;
+    runtimeCalls = 0;
+    const res = await api('/api/notebooks/get?id=1');
+    META.access.is_owner = false;
+    expect(res.status).toBe(200);
+    expect(runtimeCalls).toBe(1);
 });

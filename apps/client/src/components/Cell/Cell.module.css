@@ -189,36 +189,36 @@
 
 /* Полоса под длинной строкой кода (Cell → Long line): 6 px, на 8 px ниже кода */
 @media (pointer: fine) {
-    .code .editor::-webkit-scrollbar {
+    .code :is(.editor, .static)::-webkit-scrollbar {
         height: 14px;
     }
 
     /* Отступ — прозрачная верхняя рамка. Внутренний радиус = внешний минус рамка, поэтому сверху
        радиус больше на её 8 px: видимая полоса — ровная «таблетка» с радиусом 3 px */
-    .code .editor::-webkit-scrollbar-track,
-    .code .editor::-webkit-scrollbar-thumb {
+    .code :is(.editor, .static)::-webkit-scrollbar-track,
+    .code :is(.editor, .static)::-webkit-scrollbar-thumb {
         border-top: 8px solid transparent;
         border-radius: 3px / 11px 11px 3px 3px;
     }
 
-    .code .editor::-webkit-scrollbar-track {
+    .code :is(.editor, .static)::-webkit-scrollbar-track {
         background: var(--color-surface) padding-box;
     }
 
-    .code .editor::-webkit-scrollbar-thumb {
+    .code :is(.editor, .static)::-webkit-scrollbar-thumb {
         background: var(--color-text-disabled) padding-box;
     }
 
-    .code .editor::-webkit-scrollbar-thumb:hover {
+    .code :is(.editor, .static)::-webkit-scrollbar-thumb:hover {
         background-color: var(--color-text-secondary);
     }
 
-    .code .editor::-webkit-scrollbar-thumb:active {
+    .code :is(.editor, .static)::-webkit-scrollbar-thumb:active {
         background-color: var(--color-primary);
     }
 
     @supports (-moz-appearance: none) {
-        .code .editor {
+        .code :is(.editor, .static) {
             scrollbar-width: thin;
             scrollbar-color: var(--color-text-disabled) var(--color-surface);
         }
@@ -298,8 +298,15 @@
     visibility: hidden;
 }
 
-.selected .actions {
+.selected .actions,
+.commentsOpen .actions,
+.actions:focus-within,
+.actions.touch {
     visibility: visible;
+}
+
+.toggle {
+    display: contents;
 }
 
 .action {
@@ -307,6 +314,17 @@
     height: 32px;
     background: none;
     box-shadow: none;
+}
+
+/* на таче наведения нет: кнопка комментариев видна и без фокуса в ячейке */
+.comment {
+    @media (pointer: coarse) {
+        visibility: visible;
+    }
+}
+
+.pressed {
+    color: var(--color-primary-text);
 }
 
 .delete:not(:disabled):hover {

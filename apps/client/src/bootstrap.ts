@@ -66,6 +66,9 @@ export function readBootstrap(): BootstrapData {
             settings !== null &&
             !(
                 isObject(settings) &&
+                isObject(settings.flags) &&
+                Object.values(settings.flags).every((value) => typeof value === 'boolean') &&
+                isObject(settings.configs) &&
                 Number.isInteger(settings.notebook_max_cells) &&
                 typeof settings.notebook_run_all === 'boolean'
             )
