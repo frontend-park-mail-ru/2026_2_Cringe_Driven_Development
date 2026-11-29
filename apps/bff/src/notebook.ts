@@ -1,5 +1,10 @@
 import type { Go } from './go/api.ts';
-import type { NotebookContent, RuntimeQueueSnapshot, RuntimeSession } from '@cdd/schemas/types';
+import type {
+    NotebookAccess,
+    NotebookContent,
+    RuntimeQueueSnapshot,
+    RuntimeSession,
+} from '@cdd/schemas/types';
 
 /**
  * Данные страницы блокнота: результат `notebooks.get` и поле `notebookPage` bootstrap.
@@ -16,6 +21,8 @@ export type NotebookPage = {
         cells: NotebookContent['cells'];
         /** Число комментариев по id ячейки: маркеры у ячеек */
         cell_comments_count: Record<string, number>;
+        /** Права посетителя: по ним клиент выбирает редактор или чтение */
+        access: NotebookAccess;
     };
     active_session: RuntimeSession | null;
     runtime_queue: RuntimeQueueSnapshot | null;
@@ -49,6 +56,7 @@ export async function loadNotebook(go: Go, id: number): Promise<NotebookPage> {
             hash: content.hash,
             cells: content.cells,
             cell_comments_count: meta.cell_comments_count,
+            access: meta.access,
         },
         active_session: activeSession,
         runtime_queue: runtimeQueue,

@@ -92,7 +92,8 @@ export interface Error {
         | 'two_factor_required'
         | 'invalid_totp'
         | 'invalid_current_password'
-        | 'rate_limited';
+        | 'rate_limited'
+        | 'unknown_login';
     message: string;
 }
 
@@ -125,7 +126,31 @@ export interface NotebookAccess {
     is_owner: boolean;
     can_edit: boolean;
     can_manage_sharing: boolean;
+    /** Писать комментарии, править и удалять свои; чужие удаляет только владелец */
+    can_comment: boolean;
     can_clone: boolean;
+}
+
+/** Роль адресного читателя: `viewer` читает, `commenter` ещё и комментирует. */
+export type ShareRole = 'viewer' | 'commenter';
+
+/** Пользователь с доступом к блокноту. */
+export interface NotebookReader {
+    id: number;
+    login: string;
+    role: ShareRole;
+}
+
+/** Настройки доступа; `link_token` `null` — публичной ссылки нет. */
+export interface NotebookSharing {
+    readers: NotebookReader[];
+    link_token: string | null;
+}
+
+/** Замена настроек целиком: `link` — должна ли существовать публичная ссылка. */
+export interface NotebookSharingInput {
+    readers: { login: string; role: ShareRole }[];
+    link: boolean;
 }
 
 /** Блокнот. */
@@ -499,21 +524,12 @@ export type IdentityPaths = {
     };
 };
 
-type WorkspaceNotebook = Notebook & {
-    access: {
-        is_owner: boolean;
-        can_edit: boolean;
-        can_manage_sharing: boolean;
-        can_clone: boolean;
-    };
-};
-
 /** Карта операций Workspace. */
 export type WorkspacePaths = {
     '/notebooks/{id}/clone': {
         POST: {
             params: { path: Id };
-            responses: { 201: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 201: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
     };
     '/notebooks': {
@@ -523,18 +539,18 @@ export type WorkspacePaths = {
         };
         POST: {
             body: Json<CreateNotebookRequest>;
-            responses: { 201: WorkspaceNotebook } & Errors<400 | 401 | 403 | 500, Error>;
+            responses: { 201: Notebook } & Errors<400 | 401 | 403 | 500, Error>;
         };
     };
     '/notebooks/{id}': {
         GET: {
             params: { path: Id };
-            responses: { 200: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
         PATCH: {
             params: { path: Id };
             body: Json<{ name: string }>;
-            responses: { 200: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
         DELETE: {
             params: { path: Id };
@@ -547,6 +563,32 @@ export type WorkspacePaths = {
     '/notebooks/{id}/content': {
         GET: {
             params: { path: Id };
+            responses: { 200: NotebookContent } & Errors<
+                400 | 401 | 403 | 404 | 500,
+                NotebookEditingError
+            >;
+        };
+    };
+    '/notebooks/{id}/sharing': {
+        GET: {
+            params: { path: Id };
+            responses: { 200: NotebookSharing } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+        };
+        PUT: {
+            params: { path: Id };
+            body: Json<NotebookSharingInput>;
+            responses: { 200: NotebookSharing } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+        };
+    };
+    '/shared/{token}': {
+        GET: {
+            params: { path: { token: string } };
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+        };
+    };
+    '/shared/{token}/content': {
+        GET: {
+            params: { path: { token: string } };
             responses: { 200: NotebookContent } & Errors<
                 400 | 401 | 403 | 404 | 500,
                 NotebookEditingError

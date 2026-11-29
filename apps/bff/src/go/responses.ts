@@ -153,6 +153,7 @@ export const notebookResponse: Validator<Notebook> = validator(
             is_owner: boolean,
             can_edit: boolean,
             can_manage_sharing: boolean,
+            can_comment: boolean,
             can_clone: boolean,
         }),
         cell_comments_count: recordOf(int({ min: 1 })),
