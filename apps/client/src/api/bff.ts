@@ -228,6 +228,14 @@ let sessionLost = (): void => {};
 /** Ошибка запроса прежней сессии. */
 const sessionChanged = (): BffError => new BffError('session_changed', SESSION_CHANGED);
 
+/** Проверка, что данные ещё относятся к сессии, активной на момент вызова. */
+export function sessionGuard(): () => void {
+    const started = generation;
+    return () => {
+        if (closing || started !== generation) throw sessionChanged();
+    };
+}
+
 /**
  * BFF ответил `UNAUTHORIZED`: сессии нет.
  * @param error пойманная ошибка
