@@ -21,10 +21,11 @@ import type {
     OnlineConfCreate,
     OnlineConfEvaluation,
     OnlineConfList,
-    OnlineConfProductSettings,
+    OnlineConfNotebookSettings,
     OnlineConfPaths,
     OnlineConfUpdate,
     OnlineConfUser,
+    OnlineConfValues,
     RuntimeBatchExecuteRequest,
     RuntimeBatchExecution,
     RuntimeEventsResponse,
@@ -60,6 +61,7 @@ import {
     onlineConfEvaluationResponse,
     onlineConfListResponse,
     onlineConfMeResponse,
+    onlineConfScopeResponse,
     onlineConfUserResponse,
     runtimeBatchResponse,
     runtimeEventsResponse,
@@ -170,7 +172,9 @@ export type Go = {
     resolveOnlineConfUser(
         query: OnlineConfPaths['/admin/users/resolve']['GET']['params']['query'],
     ): Promise<OnlineConfUser>;
-    getOnlineConfMe(): Promise<OnlineConfProductSettings>;
+    getOnlineConfMe(): Promise<OnlineConfNotebookSettings>;
+    getOnlineConfScope(): Promise<OnlineConfValues>;
+    getOnlineConfFrontend(): Promise<OnlineConfValues>;
 };
 
 /**
@@ -742,6 +746,22 @@ export function createGo(session: Session): Go {
                 ),
                 [200],
                 onlineConfUserResponse,
+            ),
+        getOnlineConfScope: async () =>
+            unwrap(
+                await call((init) =>
+                    onlineconfRequest('GET', '/api/v1/onlineconf/scope', { init }),
+                ),
+                [200],
+                onlineConfScopeResponse,
+            ),
+        getOnlineConfFrontend: async () =>
+            unwrap(
+                await call((init) =>
+                    onlineconfRequest('GET', '/api/v1/onlineconf/frontend', { init }),
+                ),
+                [200],
+                onlineConfScopeResponse,
             ),
         getOnlineConfMe: async () =>
             unwrap(

@@ -1,6 +1,7 @@
 import type { Output } from '@api/bff';
 import { Avatar } from '@components/Avatar/Avatar';
 import { plural } from '@utils/plural';
+import { formatOf } from './format';
 import styles from './KeyPage.module.css';
 
 type KeyCard = Output<'/api/onlineconf/keys/get'>;
@@ -24,7 +25,9 @@ export function InfoPanel({ card }: { card: KeyCard }) {
                 {card.type === 'config' && (
                     <div key="format">
                         <dt key="label">Формат</dt>
-                        <dd key="value">{card.format.toUpperCase()}</dd>
+                        <dd key="value">
+                            {formatOf(card.value) === 'text' ? 'Обычный текст' : 'JSON'}
+                        </dd>
                     </div>
                 )}
                 <Author

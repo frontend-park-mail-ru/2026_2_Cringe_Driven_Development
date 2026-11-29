@@ -4,17 +4,15 @@ import type { OnlineConfMe, OnlineConfValues } from '@cdd/schemas/types';
 import type { Go } from './go/api.ts';
 import { GoError } from './go/errors.ts';
 
+type FrontendSettingsGo = Pick<Go, 'getOnlineConfMe' | 'getOnlineConfFrontend'>;
+
 /**
  * Отбирает оба словаря по полному имени. Этот фильтр действует и для ответов OnlineConf,
  * в которых уже запрошено представление одного скоупа.
  * @param values исходные решения и конфиги
  * @param scope допустимый скоуп
  */
-function scopeOnlineConf(
-    values: OnlineConfValues | undefined,
-    scope: 'frontend' | 'bff',
-): OnlineConfValues {
-    if (!values) return { flags: {}, configs: {} };
+function scopeOnlineConf(values: OnlineConfValues, scope: 'frontend' | 'bff'): OnlineConfValues {
     const prefix = `${scope}.`;
     return {
         flags: Object.fromEntries(
@@ -31,10 +29,9 @@ function scopeOnlineConf(
  * @param go клиент Go сессии
  */
 export async function readBffOnlineConf(
-    go: Pick<Go, 'getOnlineConfMe'>,
+    go: Pick<Go, 'getOnlineConfScope'>,
 ): Promise<OnlineConfReader> {
-    const { bff } = await go.getOnlineConfMe();
-    return onlineConfReader(scopeOnlineConf(bff, 'bff'));
+    return onlineConfReader(scopeOnlineConf(await go.getOnlineConfScope(), 'bff'));
 }
 
 /**
@@ -42,10 +39,10 @@ export async function readBffOnlineConf(
  * вычисленные ограничения блокнота.
  * @param go клиент Go сессии
  */
-export async function readFrontendOnlineConf(
-    go: Pick<Go, 'getOnlineConfMe'>,
-): Promise<OnlineConfMe> {
-    const { frontend, notebook_max_cells, notebook_run_all } = await go.getOnlineConfMe();
+export async function readFrontendOnlineConf(go: FrontendSettingsGo): Promise<OnlineConfMe> {
+    const { notebook_max_cells, notebook_run_all } = await go.getOnlineConfMe();
+    // Вызовы одной сессии не делят refresh, поэтому представления читаются последовательно.
+    const frontend = await go.getOnlineConfFrontend();
     return { ...scopeOnlineConf(frontend, 'frontend'), notebook_max_cells, notebook_run_all };
 }
 
@@ -56,7 +53,7 @@ export async function readFrontendOnlineConf(
  * @param go клиент Go сессии
  * @returns настройки или `null`
  */
-export const loadSettings = (go: Pick<Go, 'getOnlineConfMe'>): Promise<OnlineConfMe | null> =>
+export const loadSettings = (go: FrontendSettingsGo): Promise<OnlineConfMe | null> =>
     readFrontendOnlineConf(go).catch((err: unknown) => {
         if (err instanceof GoError) return null;
         throw err;

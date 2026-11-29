@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from '@cdd-team/react';
 import { api, type Output } from '@api/bff';
 import { Button } from '@components/Button/Button';
+import { Select } from '@components/Input/Select';
 import { Textarea } from '@components/Input/Textarea';
 import { DeleteKey } from './DeleteKey';
 import { errorText } from './errorText';
+import { editorText, formatOf, valueFormats, type ValueFormat } from './format';
 import { checkJson } from './json';
 import { setUnsaved } from '../leaveGuard';
 import styles from './KeyPage.module.css';
@@ -12,15 +14,20 @@ type Config = Extract<Output<'/api/onlineconf/keys/get'>, { type: 'config' }>;
 
 /** Сохраняет значение и описание конфига, обновляя форму из ответа сервера. */
 export function ConfigForm({ card, onSaved }: { card: Config; onSaved: (card: Config) => void }) {
-    const savedText = useMemo(() => JSON.stringify(card.value, null, 2), [card.value]);
+    const savedFormat = formatOf(card.value);
+    const savedText = useMemo(() => editorText(card.value, savedFormat), [card.value, savedFormat]);
+    const [format, setFormat] = useState<ValueFormat>(savedFormat);
     const [text, setText] = useState(savedText);
     const [description, setDescription] = useState(card.description);
     const [error, setError] = useState<string | undefined>(undefined);
     const [loading, setLoading] = useState(false);
     const form = useRef<HTMLFormElement | null>(null);
     const sendingRef = useRef(false);
-    const json = useMemo(() => checkJson(text), [text]);
-    const dirty = text !== savedText || description !== card.description;
+    const json = useMemo(
+        () => (format === 'text' ? { ok: true as const, value: text } : checkJson(text)),
+        [format, text],
+    );
+    const dirty = format !== savedFormat || text !== savedText || description !== card.description;
 
     useEffect(() => {
         setUnsaved(dirty);
@@ -43,7 +50,9 @@ export function ConfigForm({ card, onSaved }: { card: Config; onSaved: (card: Co
                 setError('Сервер вернул данные другого ключа. Обновите страницу.');
                 return;
             }
-            setText(JSON.stringify(updated.value, null, 2));
+            const next = formatOf(updated.value);
+            setFormat(next);
+            setText(editorText(updated.value, next));
             setDescription(updated.description);
             onSaved(updated);
         } catch (cause) {
@@ -69,10 +78,27 @@ export function ConfigForm({ card, onSaved }: { card: Config; onSaved: (card: Co
             noValidate
             onSubmit={(event) => void submit(event)}
         >
+            <Select
+                key="format"
+                id="config-format"
+                label="Формат значения"
+                name="format"
+                value={format}
+                options={valueFormats}
+                disabled={loading}
+                onValueChange={(value) => {
+                    const next = valueFormats.find((item) => item.value === value)?.value;
+                    if (!next || next === format) return;
+                    // текст — строкой JSON, строка JSON — текстом; прочее остаётся как набрано
+                    if (next === 'json') setText(JSON.stringify(text));
+                    else if (json.ok && typeof json.value === 'string') setText(json.value);
+                    setFormat(next);
+                }}
+            />
             <div key="json" className={styles.json}>
                 <Textarea
                     id="config-value"
-                    label="Значение · JSON"
+                    label={format === 'text' ? 'Значение · текст' : 'Значение · JSON'}
                     name="value"
                     value={text}
                     error={json.ok ? undefined : json.message}
@@ -106,6 +132,7 @@ export function ConfigForm({ card, onSaved }: { card: Config; onSaved: (card: Co
                         disabled={loading}
                         onClick={() => {
                             if (sendingRef.current) return;
+                            setFormat(savedFormat);
                             setText(savedText);
                             setDescription(card.description);
                             setError(undefined);

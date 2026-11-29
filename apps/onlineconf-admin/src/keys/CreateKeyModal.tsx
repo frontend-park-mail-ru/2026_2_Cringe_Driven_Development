@@ -7,7 +7,7 @@ import { Select } from '@components/Input/Select';
 import { Textarea } from '@components/Input/Textarea';
 import { Modal } from '@components/Modal/Modal';
 import { errorText } from './errorText';
-import { scopes } from './format';
+import { scopes, valueFormats, type ValueFormat } from './format';
 import { keyNameError } from './name';
 import styles from './KeyPage.module.css';
 
@@ -19,7 +19,6 @@ const types = [
     { value: 'config', label: 'Конфиг' },
     { value: 'flag', label: 'Флаг' },
 ];
-const formats = [{ value: 'json', label: 'JSON' }];
 
 /** Создание JSON-конфига или флага с переходом к карточке нового ключа. */
 export function CreateKeyModal({
@@ -36,6 +35,7 @@ export function CreateKeyModal({
     const [scope, setScope] = useState<Scope>(initialScope || 'frontend');
     const [type, setType] = useState<'config' | 'flag'>('config');
     const [description, setDescription] = useState('');
+    const [format, setFormat] = useState<ValueFormat>('json');
     const [nameError, setNameError] = useState<string | undefined>(undefined);
     const [error, setError] = useState<string | undefined>(undefined);
     const [loading, setLoading] = useState(false);
@@ -65,7 +65,14 @@ export function CreateKeyModal({
                 contentType: 'application/json',
                 body:
                     type === 'config'
-                        ? { name: trimmed, scope, type, format: 'json', description }
+                        ? {
+                              name: trimmed,
+                              scope,
+                              type,
+                              format: 'json',
+                              description,
+                              ...(format === 'text' && { value: '' }),
+                          }
                         : { name: trimmed, scope, type, description },
             });
             if (form.current?.isConnected) {
@@ -142,10 +149,10 @@ export function CreateKeyModal({
                         id="new-key-format"
                         label="Формат значения"
                         name="format"
-                        value="json"
-                        options={formats}
+                        value={format}
+                        options={valueFormats}
                         disabled={loading}
-                        onValueChange={() => {}}
+                        onValueChange={(value) => setFormat(value === 'text' ? 'text' : 'json')}
                     />
                 )}
                 <Textarea
