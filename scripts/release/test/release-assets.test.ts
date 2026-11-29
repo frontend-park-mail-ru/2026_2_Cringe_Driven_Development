@@ -227,6 +227,7 @@ test.each([
     [307, false, 'http'],
     [308, true, 'http'],
     [null, false, 'network'],
+    [503, false, 'http'],
 ] as const)(
     'загрузка %s: одна отправка и безопасная исходная причина',
     async (status, badReadback, category) => {
@@ -270,7 +271,10 @@ test.each([
                 });
             }
             if (init?.method === 'DELETE') {
-                if (url.pathname.endsWith('/releases/assets/7')) cleanup++;
+                if (url.pathname.endsWith('/releases/assets/7')) {
+                    cleanup++;
+                    if (status === 503) return new Response(token, { status: 403 });
+                }
                 return new Response(null, { status: 204 });
             }
             return fetchAssets(input, init);

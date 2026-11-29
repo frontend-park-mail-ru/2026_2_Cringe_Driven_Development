@@ -561,14 +561,16 @@ async function uploadAsset(release: GitHubRelease, name: string, path: string): 
             },
         );
     } catch (error) {
-        const current = await api<GitHubRelease>(`/releases/${release.id}`)
-            .then(({ assets }) => assets.find((asset) => asset.name === name))
-            .catch(() => {
-                throw error;
-            });
-        if (current?.state === 'uploaded' && current.digest === `sha256:${hex}`) return;
-        if (current && current.state !== 'uploaded')
-            await api(`/releases/assets/${current.id}`, { method: 'DELETE' });
+        try {
+            const current = (await api<GitHubRelease>(`/releases/${release.id}`)).assets.find(
+                (asset) => asset.name === name,
+            );
+            if (current?.state === 'uploaded' && current.digest === `sha256:${hex}`) return;
+            if (current && current.state !== 'uploaded')
+                await api(`/releases/assets/${current.id}`, { method: 'DELETE' });
+        } catch {
+            // Запрос восстановления уже записал свой сбой в лог. Для register сохраняем причину загрузки.
+        }
         throw error;
     }
 }
