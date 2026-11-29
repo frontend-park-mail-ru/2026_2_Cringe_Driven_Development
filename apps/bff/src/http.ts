@@ -40,7 +40,7 @@ export interface Route<
     path: P;
     access: A;
     input?: I;
-    /** `Cache-Control: no-store` на успешный ответ */
+    /** `Cache-Control: no-store` на любой ответ, включая ошибку */
     noStore?: true;
     handle(ctx: Ctx<A>, input: InputOf<I>): Promise<R>;
 }
@@ -174,6 +174,8 @@ async function readInput(input: RouteInput, req: globalThis.Request): Promise<un
 export async function serveRoute(def: Route, req: globalThis.Request): Promise<Response> {
     const requestId = getRequestId(req);
     const headers = new Headers({ 'X-Request-ID': requestId });
+    // и на отказах: сохранённый 404 пережил бы выдачу доступа
+    if (def.noStore) headers.set('Cache-Control', 'no-store');
     let session: Session | undefined;
     let status = 200;
     let body: unknown;
@@ -187,7 +189,6 @@ export async function serveRoute(def: Route, req: globalThis.Request): Promise<R
             input,
         );
         if (body === undefined) status = 204;
-        if (def.noStore) headers.set('Cache-Control', 'no-store');
     } catch (e) {
         const error = toApiError(e);
         logApiError(req, error);

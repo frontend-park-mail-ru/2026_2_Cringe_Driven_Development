@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from '@cdd-
 import { isBffError, api, type Cell as CellData, type NotebookPageData } from '@api/bff';
 import LogoMark from '@assets/logo-mark.svg?react';
 import { Cell, CellSkeleton, cellEditorId } from '@components/Cell/Cell';
+import { Badge } from '@components/Badge/Badge';
+import { Button } from '@components/Button/Button';
 import { Chip } from '@components/Chip/Chip';
 import { Header } from '@components/Header/Header';
 import { IconButton } from '@components/IconButton/IconButton';
@@ -15,6 +17,7 @@ import { StateBlock } from '@components/StateBlock/StateBlock';
 import { clsx } from '@cdd-team/clsx';
 import { useNavigate, useParams } from '@cdd-team/router';
 import { DeleteNotebookDialog } from '@modules/notebookDelete/DeleteNotebookDialog';
+import { ShareDialog } from '@modules/sharing/ShareDialog';
 import {
     addCell,
     leaveNotebook,
@@ -45,11 +48,20 @@ import {
 import { hideSnackbar, showSnackbar } from '@stores/snackbar';
 import { showToast } from '@stores/toast';
 import { plural } from '@utils/plural';
-import { useForcedColors, useTouchDevice } from '@utils/media';
+import { useForcedColors, useNarrow, useTouchDevice } from '@utils/media';
+import { notebookView } from './access';
 import { NotebookMenu, RenameDialog, TerminateDialog } from './Actions';
 import { ConflictBanner, ConflictDialog, OrphanDraft } from './Conflict';
 import { Outputs, type NbOutput } from './Output';
-import { RunGutter, RunState, RuntimeActions, RuntimeBanner, useElapsed } from './Runtime';
+import {
+    ExecutionCount,
+    ReadActions,
+    RunGutter,
+    RunState,
+    RuntimeActions,
+    RuntimeBanner,
+    useElapsed,
+} from './Runtime';
 import {
     SEARCH_BUTTON_ID,
     SEARCH_INPUT_ID,
@@ -71,15 +83,20 @@ import styles from './NotebookPage.module.css';
 /** Сколько скелетонов показывать, пока блокнот загружается */
 const SKELETON_COUNT = 4;
 
+/** Откуда открывается блокнот: по своему адресу или по публичной ссылке. */
+type Source = { id: number } | { token: string };
+
 /**
  * Загружает блокнот.
- * @returns данные блокнота; 'missing' — блокнота нет или он чужой; undefined — загрузить не
- * удалось
+ * @returns данные блокнота; 'missing' — блокнота нет, он чужой или ссылка не работает;
+ * undefined — загрузить не удалось
  */
-async function loadNotebook(id: number): Promise<NotebookPageData | 'missing' | undefined> {
-    if (!Number.isInteger(id)) return 'missing';
+async function loadNotebook(source: Source): Promise<NotebookPageData | 'missing' | undefined> {
+    if ('id' in source && !Number.isInteger(source.id)) return 'missing';
     try {
-        return await api('GET', '/api/notebooks/get', { params: { query: { id } } });
+        return 'id' in source
+            ? await api('GET', '/api/notebooks/get', { params: { query: { id: source.id } } })
+            : await api('GET', '/api/shared/get', { params: { query: source } });
     } catch (error) {
         const code = isBffError(error) ? error.code : undefined;
         return code === 'NOT_FOUND' || code === 'BAD_REQUEST' ? 'missing' : undefined;
@@ -186,7 +203,23 @@ function CodeOrText({
     ...props
 }: Omit<CellProps, 'gutter' | 'below' | 'run'> & { run?: CellRun }) {
     const { cell } = props;
-    if (cell.kind !== 'code' || !run) return <Cell {...props} />;
+    if (cell.kind !== 'code') return <Cell {...props} />;
+    if (!run) {
+        if (!props.readOnly) return <Cell {...props} />;
+        // чтение: запуска нет, но сохранённый результат виден
+        return (
+            <Cell
+                {...props}
+                gutter={<ExecutionCount value={cell.execution_count} />}
+                below={
+                    <Outputs
+                        outputs={cell.outputs as NbOutput[]}
+                        truncated={cell.output_truncated}
+                    />
+                }
+            />
+        );
+    }
     return (
         <Cell
             {...props}
@@ -225,23 +258,54 @@ const focusCell = (id: string | undefined): void => {
     document.getElementById(ADD_CODE_ID)?.focus();
 };
 
-/**
- * Страница блокнота: шапка со статусом сохранения и редактируемые ячейки. Всё сохранение — в
- * `@stores/notebook`; страница показывает его состояние и передаёт действия.
- */
+/** Ничего: у ячеек в режиме чтения нет действий. */
+const ignore = (): void => {};
+
+/** Страница блокнота: `/notebooks/$notebookId`. */
 export function NotebookPage() {
-    const navigate = useNavigate();
     const id = Number(useParams({ from: '/_auth/notebooks/$notebookId' }).notebookId);
+    return <NotebookView source={{ id }} />;
+}
+
+/** Блокнот по публичной ссылке: `/p/$token`. */
+export function SharedNotebookPage() {
+    const { token } = useParams({ from: '/_auth/p/$token' });
+    return <NotebookView source={{ token }} />;
+}
+
+/**
+ * Блокнот: шапка со статусом сохранения и ячейки. Владелец редактирует и запускает; всё
+ * сохранение — в `@stores/notebook`, страница показывает его состояние и передаёт действия.
+ * Остальные читают: без правки и окружения ({@link notebookView}).
+ */
+function NotebookView({ source }: { source: Source }) {
+    const navigate = useNavigate();
+    const sourceId = 'id' in source ? source.id : undefined;
+    const token = 'token' in source ? source.token : undefined;
+    const viaLink = token !== undefined;
     /** Свой блокнот при прямом открытии BFF уже положил в bootstrap: первый показ без запроса */
-    const [load, setLoad] = useState<'loading' | 'error' | 'ready'>(
-        peekPreloadedNotebook(id) ? 'ready' : 'loading',
+    const preloaded = sourceId === undefined ? undefined : peekPreloadedNotebook(sourceId);
+    const [load, setLoad] = useState<'loading' | 'error' | 'missing' | 'ready'>(
+        preloaded ? 'ready' : 'loading',
     );
+    /** Что известно о загруженном блокноте помимо стора: id и права */
+    const [loaded, setLoaded] = useState(
+        preloaded && { id: preloaded.notebook.id, access: preloaded.notebook.access },
+    );
+    const id = sourceId ?? loaded?.id ?? Number.NaN;
+    const view = loaded && notebookView(loaded.access, viaLink);
+    /** По ссылке своё не открывается: режим чтения и до ответа сервера */
+    const readOnly = view?.readOnly ?? viaLink;
+    const canShare = loaded?.access.can_manage_sharing === true;
+    /** Открыт с правом правки: при уходе есть что досылать */
+    const editableRef = useRef(false);
     const [attempt, setAttempt] = useState(0);
     const [selected, setSelected] = useState<string | undefined>(undefined);
     /** Открытый диалог удаления: открывается сразу по сессии из стора, сервер уточняет её в фоне */
     const [deleting, setDeleting] = useState(false);
     /** Открытый диалог меню «Действия с блокнотом» */
-    const [dialog, setDialog] = useState<'rename' | 'terminate' | null>(null);
+    const [dialog, setDialog] = useState<'share' | 'rename' | 'terminate' | null>(null);
+    const narrow = useNarrow();
     /** Куда перевести фокус после отрисовки: новая ячейка или соседняя после удаления */
     const [focusTarget, setFocusTarget] = useState<{ id: string | undefined } | null>(null);
     /** Созданная в этой сессии ячейка: Markdown в ней сразу открывается для ввода */
@@ -256,29 +320,45 @@ export function NotebookPage() {
     // до первой отрисовки: блокнот из bootstrap открывается в сторе без мигания скелетона
     useLayoutEffect(() => {
         let alive = true;
-        const first = takePreloadedNotebook(id);
-        if (first) {
-            openNotebook(first);
-            initComments(first.notebook.cell_comments_count);
-            openRuntime(first);
+        const open = (page: NotebookPageData) => {
+            const { id: openedId, access, cell_comments_count } = page.notebook;
+            const mode = notebookView(access, token !== undefined);
+            // свой или выданный по логину блокнот — на его адресе, до открытия сторов
+            if (mode.redirect) {
+                void navigate({
+                    to: '/notebooks/$notebookId',
+                    params: { notebookId: openedId },
+                    replace: true,
+                });
+                return;
+            }
+            openNotebook(page);
+            initComments(cell_comments_count);
+            editableRef.current = !mode.readOnly;
+            if (!mode.readOnly) openRuntime(page);
+            setLoaded({ id: openedId, access });
             setLoad('ready');
+        };
+        const first = sourceId === undefined ? undefined : takePreloadedNotebook(sourceId);
+        if (first) {
+            open(first);
             return () => {
                 alive = false;
             };
         }
+        setLoaded(undefined);
         setLoad('loading');
-        void loadNotebook(id).then((page) => {
+        void loadNotebook(token === undefined ? { id: sourceId! } : { token }).then((page) => {
             if (!alive) return;
-            // отсутствующий и чужой блокнот (одинаковый NOT_FOUND) — как прямое открытие: на главную
             if (page === 'missing') {
-                void navigate({ to: '/', replace: true });
+                // отсутствующий и чужой блокнот (одинаковый NOT_FOUND) — как прямое открытие:
+                // на главную; неработающей ссылке это объясняет страница
+                if (token === undefined) void navigate({ to: '/', replace: true });
+                else setLoad('missing');
                 return;
             }
             if (page) {
-                openNotebook(page);
-                initComments(page.notebook.cell_comments_count);
-                openRuntime(page);
-                setLoad('ready');
+                open(page);
                 return;
             }
             setLoad('error');
@@ -291,20 +371,21 @@ export function NotebookPage() {
             alive = false;
             hideSnackbar();
         };
-    }, [id, attempt, navigate]);
+    }, [sourceId, token, attempt, navigate]);
 
     // уход со страницы: несохранённое отправляется сразу, очередь дорабатывает в фоне
     // окружение при уходе не останавливается: прекращается только опрос этой страницы
     useEffect(
         () => () => {
-            leaveNotebook();
+            if (editableRef.current) leaveNotebook();
+            editableRef.current = false;
             closeRuntime();
         },
-        [id],
+        [sourceId, token],
     );
 
     /** Есть несохранённое: браузер предупредит перед уходом и перезагрузкой */
-    const unsaved = notebook.status !== 'idle' && notebook.status !== 'saved';
+    const unsaved = !readOnly && notebook.status !== 'idle' && notebook.status !== 'saved';
     useEffect(() => {
         if (!unsaved) return;
         const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -361,11 +442,12 @@ export function NotebookPage() {
         if (threadCellGone) closeThread();
     }, [threadCellGone]);
     useEffect(() => closeThread, [id]);
-    const gate = settingsGate(useSettings(id), cells.length);
+    // лимит ячеек и запуск нужны только редактору
+    const gate = settingsGate(useSettings(view && !view.readOnly ? id : undefined), cells.length);
     const addDisabled = locked || !gate.canAdd;
     const isEmpty = ready && cells.length === 0 && notebook.orphans.length === 0;
-    const hasToolbar = load !== 'error';
-    const execution = ready ? runtimeStatus(runtime) : undefined;
+    const broken = load === 'error' || load === 'missing';
+    const execution = ready && !readOnly ? runtimeStatus(runtime) : undefined;
     const buttons = runtimeButtons(runtime, false);
     /** Время в статусе шапки — текущей ячейки: «Выполняется · 12 с» */
     const runningSince = runtime.queue.find((item) => item.state === 'RUNNING')?.execution_id;
@@ -373,7 +455,7 @@ export function NotebookPage() {
         buttons.running && runningSince ? runtime.startedAt[runningSince] : undefined,
     );
     /** Ход и проблемы сохранения — рядом со статусом выполнения: «Сохранено» его не перекрывает */
-    const status = ready ? saveStatus(notebook.status, runtime) : undefined;
+    const status = ready && !readOnly ? saveStatus(notebook.status, runtime) : undefined;
     const hasCode = cells.some((cell) => cell.kind === 'code');
     /**
      * Поиск — только на десктопе: на таче нет ни кнопки, ни Ctrl/Cmd+F, работает поиск браузера.
@@ -445,7 +527,9 @@ export function NotebookPage() {
             ? 'Загрузка блокнота…'
             : load === 'error'
               ? 'Не удалось загрузить блокнот'
-              : (notebook.meta?.name ?? '');
+              : load === 'missing'
+                ? 'Блокнот недоступен'
+                : (notebook.meta?.name ?? '');
 
     /** Новая ячейка появляется после ответа сервера — тогда в неё переходит фокус */
     const handleAdd = (kind: CreatableKind, index?: number) => {
@@ -503,17 +587,20 @@ export function NotebookPage() {
                         )
                     }
                     toolbar={
-                        load !== 'error' && (
+                        !broken &&
+                        (readOnly ? (
+                            searchEnabled && (
+                                <ReadActions search={{ open: search.open, onOpen: openSearch }} />
+                            )
+                        ) : (
                             <>
-                                {hasToolbar && (
-                                    <div key="chips" className={styles.toolChips}>
-                                        <AddCellChips
-                                            codeId={ADD_CODE_ID}
-                                            disabled={!ready || addDisabled}
-                                            onAdd={handleAdd}
-                                        />
-                                    </div>
-                                )}
+                                <div key="chips" className={styles.toolChips}>
+                                    <AddCellChips
+                                        codeId={ADD_CODE_ID}
+                                        disabled={!ready || addDisabled}
+                                        onAdd={handleAdd}
+                                    />
+                                </div>
                                 {ready && (
                                     <RuntimeActions
                                         key="runtime"
@@ -528,7 +615,7 @@ export function NotebookPage() {
                                     />
                                 )}
                             </>
-                        )
+                        ))
                     }
                 >
                     <IconButton
@@ -553,6 +640,8 @@ export function NotebookPage() {
                                 <span key="count">
                                     {plural(cells.length, 'ячейка', 'ячейки', 'ячеек')}
                                 </span>
+                                {/* на узком экране бейдж в ряду шапки сжал бы название */}
+                                {view?.badge && narrow && <Badge key="badge">{view.badge}</Badge>}
                                 {execution && (
                                     <SaveStatus
                                         key="run"
@@ -575,10 +664,22 @@ export function NotebookPage() {
                             </p>
                         )}
                     </div>
-                    {ready && (
+                    {view?.badge && !narrow && <Badge key="badge">{view.badge}</Badge>}
+                    {ready && canShare && !narrow && (
+                        <Button
+                            key="share"
+                            variant="secondary"
+                            icon="share"
+                            onClick={() => setDialog('share')}
+                        >
+                            Поделиться
+                        </Button>
+                    )}
+                    {ready && !readOnly && (
                         <NotebookMenu
                             key="menu"
                             terminate={buttons.terminate}
+                            onShare={canShare && narrow ? () => setDialog('share') : undefined}
                             onRename={() => setDialog('rename')}
                             onTerminate={() => setDialog('terminate')}
                             onDelete={() => setDeleting(true)}
@@ -599,9 +700,18 @@ export function NotebookPage() {
                         ))}
                     </ul>
                 )}
-                {ready && <RuntimeBanner key="runtime" className={styles.column} />}
-                {ready && <ConflictBanner key="conflict" className={styles.column} />}
-                {ready && gate.reason && (
+                {load === 'missing' && (
+                    <StateBlock
+                        key="missing"
+                        title="Ссылка не работает"
+                        description="Блокнот удалён или владелец отключил публичную ссылку."
+                    >
+                        <Button onClick={() => navigate({ to: '/' })}>К моим блокнотам</Button>
+                    </StateBlock>
+                )}
+                {ready && !readOnly && <RuntimeBanner key="runtime" className={styles.column} />}
+                {ready && !readOnly && <ConflictBanner key="conflict" className={styles.column} />}
+                {ready && !readOnly && gate.reason && (
                     <p
                         key="limits"
                         className={clsx(styles.limits, styles.column)}
@@ -628,7 +738,7 @@ export function NotebookPage() {
                                             key="cell"
                                             cell={row.cell}
                                             run={
-                                                row.cell.kind === 'code'
+                                                !readOnly && row.cell.kind === 'code'
                                                     ? cellRun(runtime, {
                                                           id: row.cell.id,
                                                           executionCount: row.cell.execution_count,
@@ -643,12 +753,16 @@ export function NotebookPage() {
                                             canMoveUp={row.index > 0}
                                             canMoveDown={row.index < cells.length - 1}
                                             locked={locked}
+                                            readOnly={readOnly}
+                                            hoverActions={!touch}
                                             startEditing={fresh === row.cell.id}
                                             onInput={(text, composing) =>
                                                 editSource(row.cell.id, text, composing)
                                             }
                                             onPaste={handlePaste}
-                                            onCommit={() => commitSource(row.cell.id)}
+                                            onCommit={
+                                                readOnly ? ignore : () => commitSource(row.cell.id)
+                                            }
                                             onFocus={() => setSelected(row.cell.id)}
                                             onLeave={() =>
                                                 setSelected((current) =>
@@ -658,23 +772,31 @@ export function NotebookPage() {
                                             onMoveUp={() => handleMove(row.cell.id, -1)}
                                             onMoveDown={() => handleMove(row.cell.id, 1)}
                                             onDelete={() => handleDelete(row.cell.id)}
-                                            onComment={() => toggleThread(row.cell.id)}
+                                            onComment={
+                                                view?.comments === 'write'
+                                                    ? () => toggleThread(row.cell.id)
+                                                    : undefined
+                                            }
                                             commentsOpen={openCellId === row.cell.id}
                                         />
-                                        <Marker
-                                            key="marker"
-                                            cellId={row.cell.id}
-                                            className={styles.marker}
-                                        />
-                                        {openCellId === row.cell.id && (
-                                            <Thread
-                                                key="thread"
-                                                notebookId={id}
+                                        {view?.comments !== 'none' && (
+                                            <Marker
+                                                key="marker"
                                                 cellId={row.cell.id}
-                                                className={styles.thread}
+                                                className={styles.marker}
                                             />
                                         )}
-                                        {row.index < cells.length - 1 && (
+                                        {view?.comments !== 'none' &&
+                                            openCellId === row.cell.id && (
+                                                <Thread
+                                                    key="thread"
+                                                    notebookId={id}
+                                                    cellId={row.cell.id}
+                                                    canComment={view?.comments === 'write'}
+                                                    className={styles.thread}
+                                                />
+                                            )}
+                                        {!readOnly && row.index < cells.length - 1 && (
                                             <div key="insert" className={styles.insert}>
                                                 <AddCellChips
                                                     disabled={addDisabled}
@@ -686,12 +808,21 @@ export function NotebookPage() {
                                 ),
                             )}
                         </ul>
-                        <div key="add" className={styles.add}>
-                            <AddCellChips disabled={addDisabled} onAdd={handleAdd} />
-                        </div>
+                        {!readOnly && (
+                            <div key="add" className={styles.add}>
+                                <AddCellChips disabled={addDisabled} onAdd={handleAdd} />
+                            </div>
+                        )}
                     </div>
                 )}
-                {isEmpty && (
+                {isEmpty && readOnly && (
+                    <StateBlock
+                        key="empty-read"
+                        title="В блокноте пусто"
+                        description="Здесь пока нет ячеек."
+                    />
+                )}
+                {isEmpty && !readOnly && (
                     <StateBlock
                         key="empty"
                         title="В блокноте пусто"
@@ -703,7 +834,10 @@ export function NotebookPage() {
                 )}
             </div>
             {/* конфликт остаётся в сторе и откроется, когда закроется диалог удаления */}
-            {ready && !deleting && !dialog && <ConflictDialog key="dialog" />}
+            {ready && !readOnly && !deleting && !dialog && <ConflictDialog key="dialog" />}
+            {dialog === 'share' && (
+                <ShareDialog key="share" notebookId={id} onClose={() => setDialog(null)} />
+            )}
             {dialog === 'rename' && notebook.meta && (
                 <RenameDialog
                     key="rename"

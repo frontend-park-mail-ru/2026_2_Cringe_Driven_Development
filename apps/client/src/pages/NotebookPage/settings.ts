@@ -17,18 +17,20 @@ const STALE = new Set<string | null>([
  * Настройки OnlineConf открытого блокнота. Читаются при каждом его открытии и один раз после
  * отказа сервера по лимиту, флагу или из-за недоступных настроек. Ответ на прежнее чтение не
  * применяется.
- * @param notebookId открытый блокнот
+ * @param notebookId открытый для правки блокнот; без него настройки не читаются
  */
-export function useSettings(notebookId: number): Settings {
+export function useSettings(notebookId: number | undefined): Settings {
     const user = useSessionStore((state) => state.user);
-    const [state, setState] = useState<{ id: number; user: typeof user; value: Settings } | null>(
-        null,
-    );
+    const [state, setState] = useState<{
+        id: number | undefined;
+        user: typeof user;
+        value: Settings;
+    } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const reload = useCallback(() => setAttempt((current) => current + 1), []);
 
     useEffect(() => {
-        if (!user) return;
+        if (notebookId === undefined || !user) return;
         const controller = new AbortController();
         const apply = (value: Settings) => {
             if (!controller.signal.aborted) setState({ id: notebookId, user, value });
@@ -49,5 +51,5 @@ export function useSettings(notebookId: number): Settings {
         return () => stops.forEach((stop) => stop());
     }, [reload]);
 
-    return state?.id === notebookId && state.user === user ? state.value : 'loading';
+    return state && state.id === notebookId && state.user === user ? state.value : 'loading';
 }

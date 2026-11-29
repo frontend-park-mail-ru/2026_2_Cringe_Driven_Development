@@ -15,6 +15,8 @@ import styles from './Thread.module.css';
 interface ThreadProps {
     notebookId: number;
     cellId: string;
+    /** Есть право комментировать: без него тред только читается */
+    canComment: boolean;
     className?: string;
 }
 
@@ -37,7 +39,7 @@ const focusToggle = (cellId: string): void => {
  * ошибки живут в компоненте: закрытый тред при следующем открытии грузится заново. Закрывается
  * по Esc, кликом вне треда и повторным нажатием маркера или кнопки ячейки.
  */
-export function Thread({ notebookId, cellId, className }: ThreadProps) {
+export function Thread({ notebookId, cellId, canComment, className }: ThreadProps) {
     const [feed, setFeed] = useState<Feed>({ status: 'loading' });
     const [attempt, setAttempt] = useState(0);
     const [draft, setDraft] = useState('');
@@ -76,10 +78,13 @@ export function Thread({ notebookId, cellId, className }: ThreadProps) {
         );
     }, [notebookId, cellId, attempt]);
 
-    // поле появляется с лентой: туда фокус, чтобы сразу писать
+    // поле появляется с лентой: туда фокус, чтобы сразу писать; без поля — на тред, иначе
+    // Esc его не закроет
     useEffect(() => {
-        if (feed.status === 'ready') document.getElementById(fieldId)?.focus();
-    }, [feed.status, fieldId]);
+        if (feed.status !== 'ready') return;
+        if (canComment) document.getElementById(fieldId)?.focus();
+        else rootRef.current?.focus();
+    }, [feed.status, fieldId, canComment]);
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
@@ -206,6 +211,7 @@ export function Thread({ notebookId, cellId, className }: ThreadProps) {
             ref={rootRef}
             className={clsx(styles.thread, className)}
             aria-label="Комментарии к ячейке"
+            tabIndex={canComment ? undefined : -1}
         >
             {feed.status === 'loading' && (
                 <div key="loading" className={styles.skeleton} aria-busy="true">
@@ -249,7 +255,7 @@ export function Thread({ notebookId, cellId, className }: ThreadProps) {
                     ))}
                 </ul>
             )}
-            {feed.status === 'ready' && (
+            {canComment && feed.status === 'ready' && (
                 <form
                     key="form"
                     className={styles.form}

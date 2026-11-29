@@ -485,6 +485,23 @@ export const updateCommentInput = validator(
 /** Удаление комментария. */
 export const deleteCommentInput = validator(object({ notebookId, cellId, commentId }, 'strict'));
 
+/** Токен публичной ссылки по контракту Go; он даёт доступ, поэтому в логи не пишется. */
+export const SHARE_TOKEN = { min: 22, max: 64, pattern: /^[A-Za-z0-9_-]+$/ } as const;
+
+/** Query настроек доступа блокнота. */
+export const getSharingInput = validator(query({ notebookId: intParam({ min: 1 }) }));
+
+/** Доступ одного пользователя: роль или `null` — забрать. */
+export const updateSharingInput = validator(
+    object({ notebookId, login, role: nullable(oneOf(['viewer', 'commenter'])) }, 'strict'),
+);
+
+/** Создание и удаление публичной ссылки. */
+export const publicLinkInput = validator(object({ notebookId }, 'strict'));
+
+/** Query блокнота по публичной ссылке. */
+export const getSharedInput = validator(query({ token: string(SHARE_TOKEN) }));
+
 /** Запуск окружения блокнота. */
 export const startRuntimeInput = validator(
     object({ notebookId, requestId: string({ min: 1, max: 128 }) }, 'strict'),

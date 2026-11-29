@@ -3,7 +3,7 @@ import { serializeJsonForHtml } from '@cdd-team/serialize-javascript';
 import { type Go, createGo } from './go/api.ts';
 import { GoError } from './go/errors.ts';
 import { loadNotebook } from './notebook.ts';
-import { type Page, decodeSegment, isAdminPage, pageOf } from './pages.ts';
+import { type Page, decodeSegment, isAdminPage, pageOf, shareReturnPath } from './pages.ts';
 import { SessionEnded } from './session/refresh.ts';
 import { type Session, createSession } from './session/session.ts';
 import { loadSettings } from './settings.ts';
@@ -106,7 +106,8 @@ const notebookId = (pathname: string): number | undefined => {
  *   сессии или когда она закончилась — гость, cookie удаляется. Сбой Go — 503 без приложения,
  *   сессия не удаляется; новая cookie после удачного refresh сохраняется и в 503.
  * - Гость: вход и регистрация — приложение, остальное, включая неизвестный адрес и `/404`, —
- *   `302` на `/login`; блокнот у Go не запрашивается.
+ *   `302` на `/login`; блокнот у Go не запрашивается. С адреса публичной ссылки `/p/<токен>` —
+ *   `/login?next=…`, чтобы вернуться к ней после входа.
  * - Вошедший: неизвестный адрес и `/404` — `302` на главную. Метаданные и content блокнота BFF
  *   загружает до выдачи HTML: свой — 200 и данные в bootstrap; отсутствующий, чужой (Go отвечает
  *   404 на оба) и некорректный ID — `302` на главную; сбой Go — 503.
@@ -173,7 +174,13 @@ export function createHtmlHandler(
         }
         session.setCookies(headers);
         if (!user) {
-            if (!GUEST_PAGES.has(page)) return redirect('/login', headers);
+            if (!GUEST_PAGES.has(page)) {
+                const next = shareReturnPath(pathname);
+                return redirect(
+                    next ? `/login?next=${encodeURIComponent(next)}` : '/login',
+                    headers,
+                );
+            }
         } else if (!page || page === 'notFound') return redirect('/', headers);
         const status = 200;
         return renderBootstrap(

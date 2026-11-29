@@ -19,12 +19,15 @@ import {
     onlineConfUser,
     record,
     recordOf,
+    LOGIN,
+    SHARE_TOKEN,
     string,
     url,
     uuid,
     validator,
     type Validator,
 } from '@cdd/schemas/validate';
+import type { NotebookReaders, PublicLink } from '@cdd/schemas/types';
 
 import type {
     AuthResponse,
@@ -155,10 +158,33 @@ export const notebookResponse: Validator<Notebook> = validator(
             is_owner: boolean,
             can_edit: boolean,
             can_manage_sharing: boolean,
+            can_comment: boolean,
             can_clone: boolean,
         }),
         cell_comments_count: recordOf(int({ min: 1 })),
     }),
+);
+
+/** Читатели блокнота с ролями. */
+export const readersResponse: Validator<NotebookReaders> = validator(
+    object({
+        readers: array(
+            object({
+                login: string(LOGIN),
+                role: oneOf(['viewer', 'commenter']),
+            }),
+        ),
+    }),
+);
+
+/** Публичная ссылка блокнота или её отсутствие. */
+export const publicLinkResponse: Validator<PublicLink> = validator(
+    object({ link_token: nullable(string(SHARE_TOKEN)) }),
+);
+
+/** Созданная ссылка: без токена успеха нет. */
+export const createdLinkResponse: Validator<{ link_token: string }> = validator(
+    object({ link_token: string(SHARE_TOKEN) }),
 );
 
 /** Содержимое блокнота: редакция и ячейки, у code-ячеек — сохранённые результаты. */

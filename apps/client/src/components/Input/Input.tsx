@@ -1,4 +1,5 @@
 import { clsx } from '@cdd-team/clsx';
+import type { ReactNode } from '@cdd-team/react';
 import { domProps } from '@utils/dom-props';
 import { Icon, type IconName } from '@components/Icon/Icon';
 import styles from './Input.module.css';
@@ -24,6 +25,8 @@ interface InputProps {
     invalid?: boolean;
     /** Состояние Disabled: поле полупрозрачное и не редактируется */
     disabled?: boolean;
+    /** Справа в строке поля, например кнопка: подпись и сообщение остаются во всю ширину */
+    aside?: ReactNode;
     /** Значение атрибута autocomplete */
     autocomplete: string;
     /** Только для Password: пароль показан открытым текстом */
@@ -62,59 +65,70 @@ export function Input({
     onValueChange,
     onBlur,
     onEnter,
+    aside,
 }: InputProps) {
     const isPassword = type === 'password';
     const messageId = `${id}-message`;
     const isInvalid = Boolean(error) || invalid;
+    const control = (
+        <div key="control" className={styles.control}>
+            <input
+                key="input"
+                id={id}
+                className={styles.field}
+                type={isPassword && !revealed ? 'password' : 'text'}
+                name={name}
+                value={value}
+                placeholder={placeholder ?? ''}
+                disabled={disabled}
+                aria-invalid={isInvalid ? true : undefined}
+                aria-describedby={error || (hint && !invalid) ? messageId : undefined}
+                {...domProps({
+                    autocomplete,
+                    autocapitalize: 'none',
+                    spellcheck: false,
+                })}
+                onInput={(event) => onValueChange((event.target as HTMLInputElement).value)}
+                onBlur={() => onBlur?.()}
+                onKeyDown={(event) => {
+                    if (!onEnter || event.key !== 'Enter') return;
+                    event.preventDefault();
+                    // Safari отдаёт подтверждение IME с isComposing: false и keyCode 229
+                    if (event.isComposing || event.keyCode === 229) return;
+                    onEnter((event.target as HTMLInputElement).value);
+                }}
+            />
+            {icon && <Icon key="icon" name={icon} className={styles.icon} />}
+            {isPassword && (
+                <button
+                    key="reveal"
+                    className={styles.reveal}
+                    type="button"
+                    disabled={disabled}
+                    aria-controls={id}
+                    aria-pressed={revealed ? 'true' : 'false'}
+                    aria-label="Показать пароль"
+                    onClick={() => onToggleReveal?.()}
+                >
+                    <Icon name={revealed ? 'eyeSlash' : 'eye'} size={18} />
+                </button>
+            )}
+        </div>
+    );
 
     return (
         <div className={clsx(styles.input, isInvalid && styles.error, disabled && styles.disabled)}>
             <label key="label" className={styles.label} htmlFor={id}>
                 {label}
             </label>
-            <div key="control" className={styles.control}>
-                <input
-                    key="input"
-                    id={id}
-                    className={styles.field}
-                    type={isPassword && !revealed ? 'password' : 'text'}
-                    name={name}
-                    value={value}
-                    placeholder={placeholder ?? ''}
-                    disabled={disabled}
-                    aria-invalid={isInvalid ? true : undefined}
-                    aria-describedby={error || (hint && !invalid) ? messageId : undefined}
-                    {...domProps({
-                        autocomplete,
-                        autocapitalize: 'none',
-                        spellcheck: false,
-                    })}
-                    onInput={(event) => onValueChange((event.target as HTMLInputElement).value)}
-                    onBlur={() => onBlur?.()}
-                    onKeyDown={(event) => {
-                        if (!onEnter || event.key !== 'Enter') return;
-                        event.preventDefault();
-                        // Safari отдаёт подтверждение IME с isComposing: false и keyCode 229
-                        if (event.isComposing || event.keyCode === 229) return;
-                        onEnter((event.target as HTMLInputElement).value);
-                    }}
-                />
-                {icon && <Icon key="icon" name={icon} className={styles.icon} />}
-                {isPassword && (
-                    <button
-                        key="reveal"
-                        className={styles.reveal}
-                        type="button"
-                        disabled={disabled}
-                        aria-controls={id}
-                        aria-pressed={revealed ? 'true' : 'false'}
-                        aria-label="Показать пароль"
-                        onClick={() => onToggleReveal?.()}
-                    >
-                        <Icon name={revealed ? 'eyeSlash' : 'eye'} size={18} />
-                    </button>
-                )}
-            </div>
+            {aside ? (
+                <div key="row" className={styles.row}>
+                    {control}
+                    {aside}
+                </div>
+            ) : (
+                control
+            )}
             {(reserveMessage || error || hint) && (
                 <p key="message" id={messageId} className={styles.message}>
                     {error && <Icon key="icon" name="alert" />}

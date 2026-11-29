@@ -37,6 +37,9 @@ import type {
     TwoFactorSetupResponse,
     UpdateCurrentUserRequest,
     User,
+    NotebookReaderInput,
+    NotebookReaders,
+    PublicLink,
 } from '@cdd/schemas/types';
 
 import type { Session } from '../session/session.ts';
@@ -63,6 +66,9 @@ import {
     runtimeExecutionResponse,
     runtimeQueueResponse,
     runtimeSessionResponse,
+    createdLinkResponse,
+    publicLinkResponse,
+    readersResponse,
     stoppedResponse,
     twoFactorSetupResponse,
     userResponse,
@@ -114,6 +120,13 @@ export type Go = {
         body: MoveNotebookCellRequest,
     ): Promise<NotebookContentChange>;
     removeCell(id: number, cellId: string, hash: string): Promise<NotebookContentChange>;
+    getReaders(id: number): Promise<NotebookReaders>;
+    updateReader(id: number, body: NotebookReaderInput): Promise<void>;
+    getPublicLink(id: number): Promise<PublicLink>;
+    createPublicLink(id: number): Promise<{ link_token: string }>;
+    deletePublicLink(id: number): Promise<void>;
+    getSharedNotebook(token: string): Promise<Notebook>;
+    getSharedNotebookContent(token: string): Promise<NotebookContent>;
     listComments(id: number, cellId: string, query: { cursor?: string }): Promise<CommentPage>;
     createComment(id: number, cellId: string, body: CommentTextInput): Promise<Comment>;
     updateComment(
@@ -300,6 +313,85 @@ export function createGo(session: Session): Go {
                 ),
                 [200],
                 contentChangeResponse,
+            ),
+        getReaders: async (id) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/notebooks/{id}/sharing', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [200],
+                readersResponse,
+            ),
+        updateReader: async (id, body) => {
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('PATCH', '/notebooks/{id}/sharing', {
+                        params: { path: { id } },
+                        contentType: 'application/json',
+                        body,
+                        init,
+                    }),
+                ),
+                [204],
+            );
+        },
+        getPublicLink: async (id) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/notebooks/{id}/public-link', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [200],
+                publicLinkResponse,
+            ),
+        createPublicLink: async (id) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('PUT', '/notebooks/{id}/public-link', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [200],
+                createdLinkResponse,
+            ),
+        deletePublicLink: async (id) => {
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('DELETE', '/notebooks/{id}/public-link', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [204],
+            );
+        },
+        getSharedNotebook: async (token) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/shared/{token}', {
+                        params: { path: { token } },
+                        init,
+                    }),
+                ),
+                [200],
+                notebookResponse,
+            ),
+        getSharedNotebookContent: async (token) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/shared/{token}/content', {
+                        params: { path: { token } },
+                        init,
+                    }),
+                ),
+                [200],
+                notebookContentResponse,
             ),
         listComments: async (id, cellId, query) =>
             unwrap(
