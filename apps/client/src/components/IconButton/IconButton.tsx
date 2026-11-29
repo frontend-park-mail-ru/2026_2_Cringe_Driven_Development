@@ -1,10 +1,11 @@
+import type { ReactElement } from '@cdd-team/react';
 import { clsx } from '@cdd-team/clsx';
 import { Icon, type IconName } from '@components/Icon/Icon';
 import styles from './IconButton.module.css';
 
 /** Свойства {@link IconButton}. */
 interface IconButtonProps {
-    icon: IconName;
+    icon: IconName | ReactElement;
     /** Подпись для скринридера */
     label: string;
     /** Подсказка при наведении */
@@ -37,7 +38,7 @@ export function IconButton({
             aria-expanded={expanded}
             onClick={onClick}
         >
-            <Icon name={icon} />
+            {typeof icon === 'string' ? <Icon name={icon} /> : icon}
         </button>
     );
 }

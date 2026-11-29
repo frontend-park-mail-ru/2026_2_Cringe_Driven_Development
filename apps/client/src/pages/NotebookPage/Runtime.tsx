@@ -17,6 +17,7 @@ import {
     stopRuntime,
     useRuntimeStore,
 } from '@stores/runtime';
+import { FilesIcon } from './files/FilesIcon';
 import { FILES_BUTTON_ID, FILES_PANEL_ID } from './files/FilesPanel';
 import { SEARCH_BUTTON_ID, SEARCH_PANEL_ID } from './search';
 import {
@@ -107,7 +108,7 @@ export function RuntimeActions({
                     key="files"
                     id={FILES_BUTTON_ID}
                     variant="secondary"
-                    icon="folder"
+                    icon={<FilesIcon key="icon" name="folder" />}
                     className={styles.button}
                     expanded={files.open}
                     controls={files.open ? FILES_PANEL_ID : undefined}

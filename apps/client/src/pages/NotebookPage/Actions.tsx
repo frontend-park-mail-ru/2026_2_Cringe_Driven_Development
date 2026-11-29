@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from '@cdd-team/react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from '@cdd-team/react';
 import { clsx } from '@cdd-team/clsx';
 import { isBffError, api } from '@api/bff';
 import { Button } from '@components/Button/Button';
@@ -9,6 +9,7 @@ import { Modal } from '@components/Modal/Modal';
 import { renameMeta } from '@stores/notebook';
 import { stopRuntime, useRuntimeStore } from '@stores/runtime';
 import { showToast } from '@stores/toast';
+import { FilesIcon } from './files/FilesIcon';
 import styles from './Actions.module.css';
 
 /** Свойства {@link NotebookMenu}. */
@@ -23,7 +24,7 @@ interface NotebookMenuProps {
 
 type Item = {
     key: string;
-    icon: IconName;
+    icon: IconName | ReactElement;
     label: string;
     disabled?: boolean;
     loading?: boolean;
@@ -46,7 +47,14 @@ export function NotebookMenu({
     const ref = useRef<HTMLDivElement>(null);
     const items: Item[] = [
         ...(onFiles
-            ? [{ key: 'files', icon: 'folder' as const, label: 'Файлы', onSelect: onFiles }]
+            ? [
+                  {
+                      key: 'files',
+                      icon: <FilesIcon key="icon" name="folder" />,
+                      label: 'Файлы',
+                      onSelect: onFiles,
+                  },
+              ]
             : []),
         { key: 'rename', icon: 'pencil', label: 'Переименовать', onSelect: onRename },
         {
@@ -147,11 +155,13 @@ export function NotebookMenu({
                                 item.onSelect();
                             }}
                         >
-                            <Icon
-                                key="icon"
-                                name={item.loading ? 'spinner' : item.icon}
-                                className={clsx(item.loading && styles.spin)}
-                            />
+                            {item.loading ? (
+                                <Icon key="icon" name="spinner" className={styles.spin} />
+                            ) : typeof item.icon === 'string' ? (
+                                <Icon key="icon" name={item.icon} />
+                            ) : (
+                                item.icon
+                            )}
                             <span key="label">{item.label}</span>
                         </button>,
                     ])}

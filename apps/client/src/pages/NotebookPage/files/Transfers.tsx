@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from '@cdd-team/react';
 import type { WorkspaceEntry } from '@cdd/schemas/types';
 import { MAX_FILE_BYTES } from '@cdd/schemas/validate';
 import { showSnackbar } from '@stores/snackbar';
-import { Icon } from '@components/Icon/Icon';
 import { IconButton } from '@components/IconButton/IconButton';
 import { Button } from '@components/Button/Button';
 import { Input } from '@components/Input/Input';
 import { Modal } from '@components/Modal/Modal';
 import { fileErrorCode, fileErrorText, uploadWorkspaceFile, type WorkspaceFiles } from './api';
+import { FilesIcon } from './FilesIcon';
 import styles from './Files.module.css';
 
 type Upload = {
@@ -305,7 +305,7 @@ function TransferRow({
     return (
         <li className={styles.transfer}>
             <div key="row" className={styles.entry}>
-                <Icon key="icon" name="file" />
+                <FilesIcon key="icon" name="file" />
                 <span key="name" className={styles.name} title={name}>
                     {name}
                 </span>
@@ -321,7 +321,7 @@ function TransferRow({
                 )}
                 <div key="controls" className={styles.entryActions}>
                     <IconButton
-                        icon="close"
+                        icon={<FilesIcon name="close" />}
                         label={error ? `Убрать ${name}` : `Отменить передачу ${name}`}
                         onClick={onCancel}
                         className={styles.rowButton}
@@ -352,11 +352,13 @@ export function TransferRows({
     directory,
     expanded,
     onDialogChange,
+    footerRetry,
 }: {
     transfers: Transfers;
     directory: string;
     expanded: string[];
     onDialogChange: (open: boolean) => void;
+    footerRetry?: string;
 }) {
     const [renaming, setRenaming] = useState<string | null>(null);
     const conflict = transfers.uploads.find(({ id }) => id === renaming);
@@ -380,7 +382,7 @@ export function TransferRows({
                     action={
                         row.state === 'conflict'
                             ? { title: 'Выбрать имя', run: () => setDialog(row.id) }
-                            : row.state === 'failed'
+                            : row.state === 'failed' && row.id !== footerRetry
                               ? { title: 'Повторить', run: () => transfers.retryUpload(row.id) }
                               : undefined
                     }

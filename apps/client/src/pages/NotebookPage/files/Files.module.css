@@ -109,6 +109,14 @@
     }
 }
 
+.quota .track[value='0'] {
+    background: linear-gradient(90deg, var(--color-primary) 4px, var(--color-border) 4px);
+
+    &::-webkit-progress-bar {
+        background: transparent;
+    }
+}
+
 .lowQuota .track {
     accent-color: var(--color-error);
 
@@ -130,6 +138,7 @@
     list-style: none;
 
     & & {
+        margin-top: 2px;
         padding-left: 24px;
     }
 }
@@ -152,11 +161,10 @@
     border-radius: 8px;
     font: var(--font-body);
 
-    & > svg,
-    & .directory > svg,
-    & .fileLabel > svg {
+    & > img,
+    & .directory > img,
+    & .fileLabel > img {
         flex: none;
-        color: var(--color-text-secondary);
     }
 
     &:hover,
@@ -192,10 +200,6 @@
     color: inherit;
     font: inherit;
     cursor: pointer;
-
-    &[aria-expanded='false'] > .chevron {
-        transform: rotate(-90deg);
-    }
 }
 
 .fileLabel {
@@ -295,10 +299,6 @@
         opacity: 0.4;
         cursor: default;
     }
-
-    & > svg {
-        color: var(--color-primary-text);
-    }
 }
 
 .dropTitle {
@@ -326,8 +326,10 @@
     border-color: var(--color-error);
     color: var(--color-error);
 
-    & > svg {
-        color: inherit;
+    & > div {
+        display: grid;
+        gap: 8px;
+        overflow-wrap: anywhere;
     }
 }
 

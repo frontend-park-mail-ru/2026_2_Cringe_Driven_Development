@@ -11,13 +11,13 @@ import { onSessionClosing } from '@api/bff';
 import type { WorkspaceEntry, WorkspaceQuota } from '@cdd/schemas/types';
 import { MAX_FILE_BYTES } from '@cdd/schemas/validate';
 import { Button } from '@components/Button/Button';
-import { Icon } from '@components/Icon/Icon';
 import { IconButton } from '@components/IconButton/IconButton';
 import { Modal } from '@components/Modal/Modal';
 import { startRuntime, useRuntimeStore } from '@stores/runtime';
 import { useNarrow } from '@utils/media';
 import { fileErrorCode, fileErrorText, formatFileSize, workspaceFiles } from './api';
 import { useCatalog, type FilesCatalog } from './catalog';
+import { FilesIcon } from './FilesIcon';
 import { TransferRows, useTransfers, type Transfers } from './Transfers';
 import styles from './Files.module.css';
 
@@ -94,7 +94,7 @@ function Panel({
                     </h2>
                     <IconButton
                         key="close"
-                        icon="close"
+                        icon={<FilesIcon name="close" />}
                         className={styles.close}
                         label="Закрыть панель файлов"
                         onClick={onClose}
@@ -147,7 +147,7 @@ function Dropzone({
     if (oversized && !dragging) {
         return (
             <div className={clsx(styles.drop, styles.rejected)}>
-                <Icon key="icon" name="alert" size={24} />
+                <FilesIcon key="icon" name="alert" />
                 <div key="error" role="alert">
                     <strong key="title">Файл слишком большой</strong>
                     <p key="size">
@@ -173,6 +173,7 @@ function Dropzone({
             disabled={!onChoose}
             onClick={onChoose}
         >
+            <FilesIcon key="icon" name="upload" />
             <span key="label" className={styles.dropTitle}>
                 {dragging ? 'Отпустите, чтобы загрузить файлы' : 'Перетащите файлы'}
                 {!dragging && <span key="second">или выберите на компьютере</span>}
@@ -226,6 +227,7 @@ type TreeProps = {
     erase: (entry: WorkspaceEntry) => void;
     drop: (event: DragEvent, directory: string) => void;
     onDialogChange: (open: boolean) => void;
+    footerRetry?: string;
     deleting: boolean;
 };
 
@@ -280,19 +282,18 @@ function FileTree({ tree, directory }: { tree: TreeProps; directory: string }) {
                                         onClick={() => tree.toggle(entry)}
                                         onDrop={(event: DragEvent) => tree.drop(event, entry.path)}
                                     >
-                                        <Icon
+                                        <FilesIcon
                                             key="chevron"
-                                            name="down"
-                                            className={styles.chevron}
+                                            name={expanded ? 'chevronOpen' : 'chevronClosed'}
                                         />
-                                        <Icon key="icon" name="folder" />
+                                        <FilesIcon key="icon" name="folder" />
                                         <span key="name" className={styles.name}>
                                             {entry.name}
                                         </span>
                                     </button>
                                 ) : (
                                     <span key="label" className={styles.fileLabel}>
-                                        <Icon key="icon" name={folder ? 'folder' : 'file'} />
+                                        <FilesIcon key="icon" name={folder ? 'folder' : 'file'} />
                                         <span key="name" className={styles.name} title={entry.name}>
                                             {entry.name}
                                         </span>
@@ -317,7 +318,7 @@ function FileTree({ tree, directory }: { tree: TreeProps; directory: string }) {
                                         <IconButton
                                             key="delete"
                                             className={styles.rowButton}
-                                            icon="trash"
+                                            icon={<FilesIcon name="trash" />}
                                             label={`Удалить ${entry.name}`}
                                             disabled={transfers.pending || tree.deleting}
                                             onClick={() => tree.erase(entry)}
@@ -348,6 +349,7 @@ function FileTree({ tree, directory }: { tree: TreeProps; directory: string }) {
                 directory={directory}
                 expanded={paths}
                 onDialogChange={tree.onDialogChange}
+                footerRetry={tree.footerRetry}
             />
         </ul>
     );
@@ -371,6 +373,10 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
     const populated = Boolean(
         root?.items.length || transfers.uploads.length || transfers.downloads.length,
     );
+
+    const failedUploads = transfers.uploads.filter(({ state }) => state === 'failed');
+    const footerRetry =
+        !transfers.pending && failedUploads.length === 1 ? failedUploads[0] : undefined;
 
     useEffect(() => {
         const disconnect = onSessionClosing(() => lifetime.abort());
@@ -488,6 +494,8 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
                             drop,
                             onDialogChange: setRenameDialog,
                             deleting,
+                            footerRetry:
+                                !dragging && !transfers.oversized ? footerRetry?.id : undefined,
                         }}
                         directory=""
                     />
@@ -501,6 +509,14 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
                                 oversized={transfers.oversized}
                                 onChoose={canUpload ? () => input.current?.click() : undefined}
                             />
+                        ) : footerRetry ? (
+                            <Button
+                                key="retry-upload"
+                                variant="secondary"
+                                onClick={() => transfers.retryUpload(footerRetry.id)}
+                            >
+                                Повторить
+                            </Button>
                         ) : (
                             <Button
                                 key="pick"
