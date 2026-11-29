@@ -51,3 +51,16 @@ export function setCount(cellId: string, count: number): void {
     if (current === count) return;
     useCommentsStore.setState({ counts: count > 0 ? { ...rest, [cellId]: count } : rest });
 }
+
+/**
+ * Комментарии всего блокнота по показанным ячейкам: счётчик удалённой ячейки не входит.
+ * @param counts число комментариев по ячейкам
+ * @param cells ячейки блокнота
+ * @returns сумма
+ */
+export function totalComments(
+    counts: Record<string, number>,
+    cells: readonly { id: string }[],
+): number {
+    return cells.reduce((sum, cell) => sum + (counts[cell.id] ?? 0), 0);
+}
