@@ -88,6 +88,7 @@ const notebook = (access: NotebookAccess): Notebook => ({
     created_at: CREATED,
     updated_at: CREATED,
     access,
+    comments_count: 0,
     cell_comments_count: {},
 });
 
@@ -168,7 +169,7 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
                 throw new MockError(400, 'validation_error');
             if (shared[1] !== linkToken) throw notFound();
             if (shared[2]) return CONTENT;
-            return { ...notebook(accessOf(user) ?? NONE), comments_count: 0 };
+            return notebook(accessOf(user) ?? NONE);
         }
 
         const own =
@@ -201,7 +202,7 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
             throw notFound();
         }
         if (method !== 'GET') throw notFound();
-        return part ? CONTENT : { ...notebook(access), comments_count: 0 };
+        return part ? CONTENT : notebook(access);
     };
 
     return async (req) => {

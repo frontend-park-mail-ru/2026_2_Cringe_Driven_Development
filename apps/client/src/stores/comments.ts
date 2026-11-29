@@ -38,7 +38,29 @@ export function toggleThread(cellId: string): void {
  * @param delta +1 — добавлен, −1 — удалён
  */
 export function changeCount(cellId: string, delta: 1 | -1): void {
+    setCount(cellId, (useCommentsStore.getState().counts[cellId] ?? 0) + delta);
+}
+
+/**
+ * Точное число комментариев ячейки: когда в треде загружена вся лента.
+ * @param cellId id ячейки
+ * @param count сколько сообщений
+ */
+export function setCount(cellId: string, count: number): void {
     const { [cellId]: current = 0, ...rest } = useCommentsStore.getState().counts;
-    const next = current + delta;
-    useCommentsStore.setState({ counts: next > 0 ? { ...rest, [cellId]: next } : rest });
+    if (current === count) return;
+    useCommentsStore.setState({ counts: count > 0 ? { ...rest, [cellId]: count } : rest });
+}
+
+/**
+ * Комментарии всего блокнота по показанным ячейкам: счётчик удалённой ячейки не входит.
+ * @param counts число комментариев по ячейкам
+ * @param cells ячейки блокнота
+ * @returns сумма
+ */
+export function totalComments(
+    counts: Record<string, number>,
+    cells: readonly { id: string }[],
+): number {
+    return cells.reduce((sum, cell) => sum + (counts[cell.id] ?? 0), 0);
 }

@@ -13,3 +13,12 @@ export function plural(count: number, one: string, few: string, many: string): s
     if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return `${count} ${few}`;
     return `${count} ${many}`;
 }
+
+/**
+ * Число комментариев для карточки и шапки: при переносе строки число остаётся со словом.
+ * @param count сколько комментариев
+ * @returns число и слово через неразрывный пробел
+ */
+export function commentsLabel(count: number): string {
+    return plural(count, 'комментарий', 'комментария', 'комментариев').replace(' ', ' ');
+}

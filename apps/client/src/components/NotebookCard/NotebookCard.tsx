@@ -5,7 +5,7 @@ import { Icon } from '@components/Icon/Icon';
 import { DeleteButton } from '@modules/notebookDelete/DeleteButton';
 import { Python } from '@modules/python/Python';
 import { timeAgo } from '@utils/date';
-import { plural } from '@utils/plural';
+import { commentsLabel, plural } from '@utils/plural';
 import styles from './NotebookCard.module.css';
 
 /** Свойства {@link NotebookCard}. */
@@ -55,7 +55,7 @@ export function NotebookCard({ notebook, onDelete }: NotebookCardProps) {
                         {notebook.name}
                     </h2>
                     <p key="meta" className={styles.meta}>
-                        {`${cells} · изменён ${timeAgo(notebook.updated_at)}`}
+                        {`${cells} · изменён ${timeAgo(notebook.updated_at)} · ${commentsLabel(notebook.comments_count)}`}
                     </p>
                     {notebook.has_active_session && (
                         <p key="session" className={styles.session}>

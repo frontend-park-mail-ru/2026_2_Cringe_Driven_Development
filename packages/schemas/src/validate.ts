@@ -832,7 +832,15 @@ const createBase = {
 export const createOnlineConfKeyInput = validator(
     byType(
         scopedName(
-            object({ ...createBase, type: literal('config'), format: literal('json') }, 'strict'),
+            object(
+                {
+                    ...createBase,
+                    type: literal('config'),
+                    format: literal('json'),
+                    value: optional(json),
+                },
+                'strict',
+            ),
         ),
         scopedName(object({ ...createBase, type: literal('flag') }, 'strict')),
     ),

@@ -41,8 +41,9 @@ import type {
     OnlineConfCard,
     OnlineConfEvaluation,
     OnlineConfList,
-    OnlineConfProductSettings,
+    OnlineConfNotebookSettings,
     OnlineConfUser,
+    OnlineConfValues,
     RuntimeBatchExecution,
     RuntimeEventsResponse,
     RuntimeExecution,
@@ -141,6 +142,7 @@ export const notebookListResponse: Validator<NotebookListPage> = validator(
                 cells_count: int(),
                 preview_code: string(),
                 has_active_session: boolean,
+                comments_count: int({ min: 0 }),
             }),
         ),
         next_cursor: nullable(string()),
@@ -164,6 +166,7 @@ export const notebookResponse: Validator<Notebook> = validator(
             can_comment: boolean,
             can_clone: boolean,
         }),
+        comments_count: int({ min: 0 }),
         cell_comments_count: recordOf(int({ min: 1 })),
     }),
 );
@@ -410,13 +413,14 @@ export const onlineConfCardResponse: Validator<OnlineConfCard> = validator(onlin
 export const onlineConfEvaluationResponse: Validator<OnlineConfEvaluation> =
     validator(onlineConfEvaluation);
 
-const onlineConfValues = object({ flags: onlineConfFlags, configs: record });
+/** Словари скоупа. Оба словаря обязательны, в том числе когда в них нет ключей. */
+export const onlineConfScopeResponse: Validator<OnlineConfValues> = validator(
+    object({ flags: onlineConfFlags, configs: record }, 'strict'),
+);
 
-/** Представления для BFF и клиента и готовые ограничения блокнота. */
-export const onlineConfMeResponse: Validator<OnlineConfProductSettings> = validator(
+/** Вычисленные ограничения блокнота для пользователя сессии. */
+export const onlineConfMeResponse: Validator<OnlineConfNotebookSettings> = validator(
     object({
-        frontend: optional(onlineConfValues),
-        bff: optional(onlineConfValues),
         notebook_max_cells: int({ min: 1, max: 1000 }),
         notebook_run_all: boolean,
     }),

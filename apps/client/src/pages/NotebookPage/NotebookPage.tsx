@@ -34,7 +34,13 @@ import {
 } from '@stores/notebook';
 import type { CreatableKind } from '@stores/notebook/snapshot';
 import { peekPreloadedNotebook, takePreloadedNotebook } from '@stores/preloaded';
-import { closeThread, initComments, toggleThread, useCommentsStore } from '@stores/comments';
+import {
+    closeThread,
+    initComments,
+    toggleThread,
+    totalComments,
+    useCommentsStore,
+} from '@stores/comments';
 import { Marker } from '@modules/comments/Marker';
 import { Thread } from '@modules/comments/Thread';
 import {
@@ -47,7 +53,7 @@ import {
 } from '@stores/runtime';
 import { hideSnackbar, showSnackbar } from '@stores/snackbar';
 import { showToast } from '@stores/toast';
-import { plural } from '@utils/plural';
+import { commentsLabel, plural } from '@utils/plural';
 import { useForcedColors, useNarrow, useTouchDevice } from '@utils/media';
 import { notebookView } from './access';
 import { FILES_BUTTON_ID, FilesPanel } from './files/FilesPanel';
@@ -326,6 +332,7 @@ function NotebookView({ source }: { source: Source }) {
     const notebook = useNotebookStore();
     const runtime = useRuntimeStore();
     const openCellId = useCommentsStore((state) => state.openCellId);
+    const commentCounts = useCommentsStore((state) => state.counts);
 
     // до первой отрисовки: блокнот из bootstrap открывается в сторе без мигания скелетона
     useLayoutEffect(() => {
@@ -659,7 +666,7 @@ function NotebookView({ source }: { source: Source }) {
                         {ready && (
                             <p key="meta" className={styles.meta}>
                                 <span key="count">
-                                    {plural(cells.length, 'ячейка', 'ячейки', 'ячеек')}
+                                    {`${plural(cells.length, 'ячейка', 'ячейки', 'ячеек')} · ${commentsLabel(totalComments(commentCounts, cells))}`}
                                 </span>
                                 {/* на узком экране бейдж в ряду шапки сжал бы название */}
                                 {view?.badge && narrow && <Badge key="badge">{view.badge}</Badge>}

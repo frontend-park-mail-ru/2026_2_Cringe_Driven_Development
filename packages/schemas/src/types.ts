@@ -176,6 +176,8 @@ export interface Notebook {
     created_at: string;
     updated_at: string;
     access: NotebookAccess;
+    /** Всех сообщений, включая ответы */
+    comments_count: number;
     /** Число комментариев по id ячейки; ячеек без комментариев нет (backend#134) */
     cell_comments_count: Record<string, number>;
 }
@@ -188,6 +190,8 @@ export interface NotebookSummary {
     cells_count: number;
     preview_code: string;
     has_active_session: boolean;
+    /** Всех сообщений, включая ответы */
+    comments_count: number;
 }
 
 /** Страница списка блокнотов. */
@@ -846,12 +850,6 @@ export type OnlineConfNotebookSettings = { notebook_max_cells: number; notebook_
 /** Настройки из BFF для браузера: клиентские ключи и вычисленные ограничения блокнота. */
 export type OnlineConfMe = OnlineConfValues & OnlineConfNotebookSettings;
 
-/** Ответ OnlineConf для BFF: словари разделены по назначению, ограничения вычислены сервисом. */
-export type OnlineConfProductSettings = OnlineConfNotebookSettings & {
-    frontend?: OnlineConfValues;
-    bff?: OnlineConfValues;
-};
-
 /** Пользователь в карточке OnlineConf: ID и логин, подтверждённые Identity. */
 export interface OnlineConfUser {
     id: number;
@@ -920,9 +918,9 @@ export interface OnlineConfList {
     scopes: OnlineConfScope[];
 }
 
-/** Создание ключа: конфиг получает `null`, флаг — выключен, 0% и пустые списки. */
+/** Создание ключа: конфиг без начального значения получает `null`, флаг выключен. */
 export type OnlineConfCreate = { name: string; scope: OnlineConfScope; description?: string } & (
-    | { type: 'config'; format: 'json' }
+    | { type: 'config'; format: 'json'; value?: unknown }
     | { type: 'flag' }
 );
 
@@ -995,7 +993,13 @@ export type OnlineConfPaths = {
             responses: { 200: OnlineConfUser } & OnlineConfErrors<400 | 404>;
         };
     };
+    '/api/v1/onlineconf/scope': {
+        GET: { responses: { 200: OnlineConfValues } & OnlineConfErrors };
+    };
+    '/api/v1/onlineconf/frontend': {
+        GET: { responses: { 200: OnlineConfValues } & OnlineConfErrors };
+    };
     '/api/v1/onlineconf/me': {
-        GET: { responses: { 200: OnlineConfProductSettings } & OnlineConfErrors };
+        GET: { responses: { 200: OnlineConfNotebookSettings } & OnlineConfErrors };
     };
 };
