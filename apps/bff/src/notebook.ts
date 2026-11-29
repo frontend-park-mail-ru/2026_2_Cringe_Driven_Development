@@ -1,5 +1,6 @@
 import type { Go } from './go/api.ts';
 import type {
+    Notebook,
     NotebookAccess,
     NotebookContent,
     RuntimeQueueSnapshot,
@@ -28,6 +29,31 @@ export type NotebookPage = {
     runtime_queue: RuntimeQueueSnapshot | null;
 };
 
+/** Метаданные и согласованное содержимое — в блокнот страницы. */
+const toNotebook = (meta: Notebook, content: NotebookContent): NotebookPage['notebook'] => ({
+    id: meta.id,
+    name: meta.name,
+    created_at: meta.created_at,
+    updated_at: meta.updated_at,
+    hash: content.hash,
+    cells: content.cells,
+    cell_comments_count: meta.cell_comments_count,
+    access: meta.access,
+});
+
+/**
+ * Блокнот по публичной ссылке: только документ, без окружения.
+ * @param go вызовы Go от имени сессии
+ * @param token токен ссылки
+ */
+export async function loadSharedNotebook(go: Go, token: string): Promise<NotebookPage> {
+    const [meta, content] = await Promise.all([
+        go.getSharedNotebook(token),
+        go.getSharedNotebookContent(token),
+    ]);
+    return { notebook: toNotebook(meta, content), active_session: null, runtime_queue: null };
+}
+
 /**
  * Общий загрузчик блокнота для HTML и `notebooks.get`: метаданные — из `GET /notebooks/{id}`,
  * согласованные `hash` и ячейки — из одного ответа `GET /notebooks/{id}/content`, активная
@@ -48,16 +74,7 @@ export async function loadNotebook(go: Go, id: number): Promise<NotebookPage> {
         queue,
     ]);
     return {
-        notebook: {
-            id: meta.id,
-            name: meta.name,
-            created_at: meta.created_at,
-            updated_at: meta.updated_at,
-            hash: content.hash,
-            cells: content.cells,
-            cell_comments_count: meta.cell_comments_count,
-            access: meta.access,
-        },
+        notebook: toNotebook(meta, content),
         active_session: activeSession,
         runtime_queue: runtimeQueue,
     };

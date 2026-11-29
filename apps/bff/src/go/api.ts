@@ -37,6 +37,8 @@ import type {
     TwoFactorSetupResponse,
     UpdateCurrentUserRequest,
     User,
+    NotebookSharing,
+    NotebookSharingInput,
 } from '@cdd/schemas/types';
 
 import type { Session } from '../session/session.ts';
@@ -63,6 +65,7 @@ import {
     runtimeExecutionResponse,
     runtimeQueueResponse,
     runtimeSessionResponse,
+    sharingResponse,
     stoppedResponse,
     twoFactorSetupResponse,
     userResponse,
@@ -114,6 +117,10 @@ export type Go = {
         body: MoveNotebookCellRequest,
     ): Promise<NotebookContentChange>;
     removeCell(id: number, cellId: string, hash: string): Promise<NotebookContentChange>;
+    getSharing(id: number): Promise<NotebookSharing>;
+    putSharing(id: number, body: NotebookSharingInput): Promise<NotebookSharing>;
+    getSharedNotebook(token: string): Promise<Notebook>;
+    getSharedNotebookContent(token: string): Promise<NotebookContent>;
     listComments(id: number, cellId: string, query: { cursor?: string }): Promise<CommentPage>;
     createComment(id: number, cellId: string, body: CommentTextInput): Promise<Comment>;
     updateComment(
@@ -300,6 +307,52 @@ export function createGo(session: Session): Go {
                 ),
                 [200],
                 contentChangeResponse,
+            ),
+        getSharing: async (id) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/notebooks/{id}/sharing', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [200],
+                sharingResponse,
+            ),
+        putSharing: async (id, body) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('PUT', '/notebooks/{id}/sharing', {
+                        params: { path: { id } },
+                        contentType: 'application/json',
+                        body,
+                        init,
+                    }),
+                ),
+                [200],
+                sharingResponse,
+            ),
+        getSharedNotebook: async (token) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/shared/{token}', {
+                        params: { path: { token } },
+                        init,
+                    }),
+                ),
+                [200],
+                notebookResponse,
+            ),
+        getSharedNotebookContent: async (token) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/shared/{token}/content', {
+                        params: { path: { token } },
+                        init,
+                    }),
+                ),
+                [200],
+                notebookContentResponse,
             ),
         listComments: async (id, cellId, query) =>
             unwrap(

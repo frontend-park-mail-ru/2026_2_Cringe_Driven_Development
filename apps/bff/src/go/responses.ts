@@ -17,12 +17,14 @@ import {
     onlineConfUser,
     record,
     recordOf,
+    SHARE_TOKEN,
     string,
     url,
     uuid,
     validator,
     type Validator,
 } from '@cdd/schemas/validate';
+import type { NotebookSharing } from '@cdd/schemas/types';
 
 import type {
     AuthResponse,
@@ -157,6 +159,20 @@ export const notebookResponse: Validator<Notebook> = validator(
             can_clone: boolean,
         }),
         cell_comments_count: recordOf(int({ min: 1 })),
+    }),
+);
+
+/** Настройки доступа блокнота. */
+export const sharingResponse: Validator<NotebookSharing> = validator(
+    object({
+        readers: array(
+            object({
+                id: int({ min: 1 }),
+                login: string(),
+                role: oneOf(['viewer', 'commenter']),
+            }),
+        ),
+        link_token: nullable(string(SHARE_TOKEN)),
     }),
 );
 
