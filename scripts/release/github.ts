@@ -1,4 +1,13 @@
 import { ReleaseError, need, isSha } from './env.ts';
+import {
+    checkGitHubHttp,
+    GitHubRequestError,
+    gitHubTransfer,
+    readGitHubGraphql,
+    readGitHubJson,
+    runGitHubRequest,
+    type GitHubTarget,
+} from './github-request.ts';
 
 /** Окружение истории выкаток и откатов на прод; готовые выпуски — GitHub Releases (releases.ts). */
 export const PRODUCTION_ENV = 'production';
@@ -50,25 +59,83 @@ interface RawDeployment {
     created_at: string;
 }
 
-/** Запрос REST API текущего репозитория с проверкой HTTP-ошибок. */
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const base = process.env.GITHUB_API_URL || 'https://api.github.com';
-    const res = await fetch(`${base}/repos/${need('GITHUB_REPOSITORY')}${path}`, {
-        ...init,
-        headers: {
-            Accept: 'application/vnd.github+json',
-            Authorization: `Bearer ${need('GITHUB_TOKEN')}`,
-            'X-GitHub-Api-Version': '2022-11-28',
-            ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) {
-        throw new ReleaseError(
-            `GitHub ${init.method ?? 'GET'} ${path}: ${res.status} ${await res.text()}`,
-        );
+function restTarget(path: string): GitHubTarget & { resource: string } {
+    const pathname = path.split('?', 1)[0] ?? '';
+    const [, group, part, next] = pathname.split('/');
+    const number = Number(part);
+    const positiveId = /^\d+$/.test(part ?? '') && Number.isSafeInteger(number) && number > 0;
+    const sha = part?.split('...').at(-1);
+    if (group === 'pulls') return { resource: 'pulls', pr: positiveId ? number : undefined };
+    if (group === 'issues') return { resource: 'issues', issue: positiveId ? number : undefined };
+    if (group === 'compare' || group === 'commits')
+        return { resource: group, sha: sha && isSha(sha) ? sha : undefined };
+    if (group === 'actions') {
+        if (part === 'runs' || part === 'workflows') return { resource: 'actions-' + part };
     }
-    return (res.status === 204 ? undefined : await res.json()) as T;
+    if (group === 'deployments')
+        return { resource: next === 'statuses' ? 'deployment-statuses' : group };
+    if (group === 'releases') {
+        if (part === 'assets') return { resource: 'release-assets' };
+        const tagSha = next?.replace(/^release-/, '');
+        return {
+            resource: group,
+            sha: part === 'tags' && tagSha && isSha(tagSha) ? tagSha : undefined,
+        };
+    }
+    if (group === 'git' && (part === 'ref' || part === 'tags')) return { resource: 'git-' + part };
+    if (group === 'branches') return { resource: group };
+    return { resource: pathname === '' ? 'repository' : 'REST' };
+}
+
+function gitHubUrl(endpoint: string): URL {
+    const url = URL.parse(endpoint);
+    if (url?.protocol !== 'https:' && url?.protocol !== 'http:')
+        throw new GitHubRequestError({ stage: 'request', category: 'invalid-endpoint' });
+    return url;
+}
+
+/** Запрос REST API текущего репозитория с проверкой HTTP-ошибок. */
+export async function api<T>(
+    path: string,
+    init: RequestInit = {},
+    target: GitHubTarget = {},
+): Promise<T> {
+    const base = process.env.GITHUB_API_URL || 'https://api.github.com';
+    const endpoint = `${base}/repos/${need('GITHUB_REPOSITORY')}${path}`;
+    const token = need('GITHUB_TOKEN');
+    const method = (init.method ?? 'GET').toUpperCase();
+    const { resource, ...known } = restTarget(path);
+    const verb = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'HEAD'].includes(method)
+        ? method
+        : 'REST';
+    return runGitHubRequest(
+        {
+            kind: method === 'GET' ? 'read' : 'write',
+            operation: verb + '-' + resource,
+            ...known,
+            ...target,
+        },
+        async (signal) => {
+            const url = gitHubUrl(endpoint);
+            const res = await gitHubTransfer(
+                () =>
+                    fetch(url, {
+                        ...init,
+                        redirect: method === 'GET' ? init.redirect : 'manual',
+                        headers: {
+                            Accept: 'application/vnd.github+json',
+                            Authorization: `Bearer ${token}`,
+                            'X-GitHub-Api-Version': '2022-11-28',
+                            ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+                        },
+                        signal,
+                    }),
+                signal,
+            );
+            await checkGitHubHttp(res, signal);
+            return (res.status === 204 ? undefined : await readGitHubJson(res, signal)) as T;
+        },
+    );
 }
 
 /** GraphQL с явным токеном: Project PAT не смешивается с репозиторным. */
@@ -76,18 +143,37 @@ export async function graphql<T>(
     query: string,
     variables: Record<string, unknown>,
     token: string,
+    target: GitHubTarget = {},
 ): Promise<T> {
-    const res = await fetch(process.env.GITHUB_GRAPHQL_URL || 'https://api.github.com/graphql', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, variables }),
-        signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) throw new ReleaseError(`GitHub GraphQL: HTTP ${res.status}`);
-    const result = (await res.json()) as { data?: T; errors?: unknown[] };
-    if (result.errors?.length || !result.data)
-        throw new ReleaseError('GitHub GraphQL: ответ содержит ошибки или не содержит data');
-    return result.data;
+    const named = /^\s*(query|mutation)\s+([_A-Za-z]\w{0,79})\s*[(\x7b]/.exec(query);
+    const endpoint = process.env.GITHUB_GRAPHQL_URL || 'https://api.github.com/graphql';
+    const body = JSON.stringify({ query, variables });
+    return runGitHubRequest(
+        {
+            ...target,
+            kind: named?.[1] === 'query' ? 'read' : named ? 'write' : 'unknown',
+            operation: named?.[2] ?? 'GraphQL',
+        },
+        async (signal) => {
+            const url = gitHubUrl(endpoint);
+            const res = await gitHubTransfer(
+                () =>
+                    fetch(url, {
+                        method: 'POST',
+                        redirect: 'manual',
+                        headers: {
+                            Authorization: `Bearer ${token}`,
+                            'Content-Type': 'application/json',
+                        },
+                        body,
+                        signal,
+                    }),
+                signal,
+            );
+            await checkGitHubHttp(res, signal);
+            return readGitHubGraphql<T>(await readGitHubJson(res, signal), res);
+        },
+    );
 }
 
 /** Статус Deployment с временем и пояснением. */
@@ -143,7 +229,7 @@ export async function listDeploymentRecords<P>(
     const seen = new Set<number>();
     for (let page = 1; ; page++) {
         query.set('page', String(page));
-        const batch = await api<RawDeployment[]>(`/deployments?${query}`);
+        const batch = await api<RawDeployment[]>(`/deployments?${query}`, {}, { sha });
         if (!Array.isArray(batch)) throw new ReleaseError('Некорректный список Deployments');
         for (const record of batch) {
             const payload = record && parsePayload(record.payload);
@@ -204,20 +290,24 @@ export async function createDeployment(options: {
     payload: object;
 }): Promise<number> {
     const production = options.environment === PRODUCTION_ENV;
-    const created = await api<{ id: number }>('/deployments', {
-        method: 'POST',
-        body: JSON.stringify({
-            ref: options.sha,
-            task: options.task,
-            environment: options.environment,
-            payload: options.payload,
-            auto_merge: false,
-            required_contexts: [],
-            production_environment: production,
-            transient_environment: false,
-            description: `${options.task} ${options.sha}`,
-        }),
-    });
+    const created = await api<{ id: number }>(
+        '/deployments',
+        {
+            method: 'POST',
+            body: JSON.stringify({
+                ref: options.sha,
+                task: options.task,
+                environment: options.environment,
+                payload: options.payload,
+                auto_merge: false,
+                required_contexts: [],
+                production_environment: production,
+                transient_environment: false,
+                description: `${options.task} ${options.sha}`,
+            }),
+        },
+        { sha: options.sha },
+    );
     return created.id;
 }
 
