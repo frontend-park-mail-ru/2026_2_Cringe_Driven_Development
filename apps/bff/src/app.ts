@@ -1,6 +1,8 @@
 import { DOWNLOAD_PATH, downloadFile } from './download.ts';
 import { errorBody, ApiError } from './errors.ts';
+import { upstreamMetrics } from './go/metrics.ts';
 import { serveRoute, type Route } from './http.ts';
+import { HTML_HEADERS } from './html.ts';
 import { logged, type Server } from './log.ts';
 import { pageOf } from './pages.ts';
 import { routes } from './router/index.ts';
@@ -33,7 +35,8 @@ const notFound = (): Response =>
  * `/robots.txt` (без сессии и Go, при любом `Accept`) и публичные файлы. HEAD GET-маршрута Bun
  * обслуживает тем же обработчиком и отбрасывает тело; HEAD POST-маршрута и неверный метод уходят
  * в `fetch`. В `fetch`: `/api` и `/api/*` — JSON 404 (в Go не уходят), GET/HEAD с
- * `Accept: text/html` — HTML (на неизвестный адрес — со статусом 404), остальное — 404.
+ * `Accept: text/html` — HTML (`/onlineconf` и `/onlineconf/*` — админка OnlineConf после проверки
+ * роли, на неизвестный адрес — со статусом 404), остальное — 404.
  * @returns маршруты и `fetch`
  */
 export function createApp(deps: AppDeps): App {
@@ -63,10 +66,7 @@ export function createApp(deps: AppDeps): App {
         if (deps.html) return deps.html(req);
         return new Response(deps.template, {
             status: pageOf(path) ? 200 : 404,
-            headers: {
-                'Content-Type': 'text/html; charset=UTF-8',
-                'Cache-Control': 'private, no-store',
-            },
+            headers: HTML_HEADERS,
         });
     });
 
@@ -78,6 +78,7 @@ export function createApp(deps: AppDeps): App {
                         headers: { 'Content-Type': 'text/plain; charset=UTF-8' },
                     }),
             },
+            '/metrics': { GET: upstreamMetrics },
             ...table,
             [DOWNLOAD_PATH]: {
                 GET: logged((req, server) =>

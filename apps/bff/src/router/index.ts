@@ -3,6 +3,7 @@ import { auth } from './auth.ts';
 import { cells } from './cells.ts';
 import { files } from './files.ts';
 import { notebooks } from './notebooks.ts';
+import { onlineconf } from './onlineconf.ts';
 import { runtime } from './runtime.ts';
 import { twoFactor } from './twoFactor.ts';
 import { users } from './users.ts';
@@ -16,6 +17,7 @@ export const routes = [
     ...cells,
     ...runtime,
     ...files,
+    ...onlineconf,
 ] as const;
 
 /** Карта операций BFF для общего клиента: `createClient<BffPaths>`. */

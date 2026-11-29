@@ -15,6 +15,7 @@ import styles from './Actions.module.css';
 interface NotebookMenuProps {
     /** «Завершить окружение»: доступна, недоступна или идёт завершение */
     terminate: 'enabled' | 'disabled' | 'stopping';
+    onFiles?: () => void;
     onRename: () => void;
     onTerminate: () => void;
     onDelete: () => void;
@@ -34,10 +35,19 @@ type Item = {
  * `⋯` «Действия с блокнотом» в шапке: переименовать, завершить окружение, удалить. Стрелки
  * переводят фокус по пунктам, Escape закрывает меню и возвращает фокус на кнопку.
  */
-export function NotebookMenu({ terminate, onRename, onTerminate, onDelete }: NotebookMenuProps) {
+export function NotebookMenu({
+    terminate,
+    onFiles,
+    onRename,
+    onTerminate,
+    onDelete,
+}: NotebookMenuProps) {
     const [open, setOpen] = useState(false);
     const ref = useRef<HTMLDivElement>(null);
     const items: Item[] = [
+        ...(onFiles
+            ? [{ key: 'files', icon: 'folder' as const, label: 'Файлы', onSelect: onFiles }]
+            : []),
         { key: 'rename', icon: 'pencil', label: 'Переименовать', onSelect: onRename },
         {
             key: 'terminate',
@@ -102,7 +112,7 @@ export function NotebookMenu({ terminate, onRename, onTerminate, onDelete }: Not
     };
 
     return (
-        <div ref={ref} className={styles.wrap}>
+        <div id="notebook-actions" ref={ref} className={styles.wrap}>
             <IconButton
                 key="toggle"
                 icon="more"

@@ -1,4 +1,4 @@
-// Ручные проверки ответов Go по закреплённому контракту spec/openapi.json. Только для BFF: в браузер
+// Ручные проверки ответов Go по закреплённому контракту spec/identity, spec/workspace и spec/onlineconf. Только для BFF: в браузер
 // не импортируются. Тип Validator<DTO> сверяет проверку с редактируемыми типами @cdd/schemas/types.
 import {
     array,
@@ -12,6 +12,10 @@ import {
     object,
     oneOf,
     optional,
+    onlineConfCard,
+    onlineConfEvaluation,
+    onlineConfList,
+    onlineConfUser,
     record,
     string,
     url,
@@ -27,6 +31,11 @@ import type {
     NotebookContent,
     NotebookContentChange,
     NotebookListPage,
+    OnlineConfCard,
+    OnlineConfEvaluation,
+    OnlineConfList,
+    OnlineConfMe,
+    OnlineConfUser,
     RuntimeBatchExecution,
     RuntimeEventsResponse,
     RuntimeExecution,
@@ -328,3 +337,20 @@ export const workspaceEventsResponse: Validator<WorkspaceEvents> = validator(wor
 
 /** Результат, который не нужен: важен только успех. */
 export const workspaceDoneResponse: Validator<Record<string, unknown>> = validator(record);
+/** Список ключей OnlineConf. */
+export const onlineConfListResponse: Validator<OnlineConfList> = validator(onlineConfList);
+
+/** Карточка ключа OnlineConf. */
+export const onlineConfCardResponse: Validator<OnlineConfCard> = validator(onlineConfCard);
+
+/** Решение по флагу для пользователя. */
+export const onlineConfEvaluationResponse: Validator<OnlineConfEvaluation> =
+    validator(onlineConfEvaluation);
+
+/** Публичные настройки продукта: оба поля обязательны, лишние отбрасываются. */
+export const onlineConfMeResponse: Validator<OnlineConfMe> = validator(
+    object({ notebook_max_cells: int({ min: 1, max: 1000 }), notebook_run_all: boolean }),
+);
+
+/** Пользователь Identity по ID или логину. */
+export const onlineConfUserResponse: Validator<OnlineConfUser> = validator(onlineConfUser);

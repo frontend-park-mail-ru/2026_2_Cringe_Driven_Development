@@ -1,0 +1,386 @@
+import { useEffect, useRef, useState } from '@cdd-team/react';
+import type { WorkspaceEntry } from '@cdd/schemas/types';
+import { MAX_FILE_BYTES } from '@cdd/schemas/validate';
+import { showSnackbar } from '@stores/snackbar';
+import { Button } from '@components/Button/Button';
+import { Input } from '@components/Input/Input';
+import { Modal } from '@components/Modal/Modal';
+import { fileErrorCode, fileErrorText, uploadWorkspaceFile, type WorkspaceFiles } from './api';
+import styles from './Files.module.css';
+
+type Upload = {
+    id: string;
+    file: File;
+    dir: string;
+    name: string;
+    state: 'queued' | 'active' | 'failed' | 'conflict';
+    offset: number;
+    error?: string;
+};
+
+type Download = { id: string; name: string; offset: number; size: number; error?: string };
+
+const DOWNLOAD_FAILED = 'Не удалось скачать файл.';
+const UPLOAD_FAILED = 'Не удалось загрузить файл.';
+
+/**
+ * Очередь загрузок и состояние скачиваний текущего окружения.
+ * @param sessionId окружение
+ * @param files маршруты окружения
+ * @param lifetime сигнал остановки файловых операций
+ */
+export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime: AbortSignal) {
+    const [uploads, setUploads] = useState<Upload[]>([]);
+    const [downloads, setDownloads] = useState<Download[]>([]);
+    const [notice, setNotice] = useState('');
+    const running = useRef(new Map<string, AbortController>());
+    const startingDownloads = useRef(new Set<string>());
+    const pending = uploads.some(({ state }) => state === 'queued' || state === 'active');
+
+    useEffect(() => {
+        if (running.current.size || lifetime.aborted) return;
+        const upload = uploads.find(({ state }) => state === 'queued');
+        if (!upload) return;
+        const controller = new AbortController();
+        const signal = AbortSignal.any([controller.signal, lifetime]);
+        running.current.set(upload.id, controller);
+        const patch = (change: Partial<Upload>) =>
+            setUploads((current) =>
+                current.map((row) => (row.id === upload.id ? { ...row, ...change } : row)),
+            );
+        patch({ state: 'active', offset: 0 });
+        const path = upload.dir ? `${upload.dir}/${upload.name}` : upload.name;
+        void uploadWorkspaceFile(files, upload.file, path, signal, (offset) => patch({ offset }))
+            .then(() => {
+                running.current.delete(upload.id);
+                setUploads((current) => current.filter(({ id }) => id !== upload.id));
+            })
+            .catch((cause: unknown) => {
+                running.current.delete(upload.id);
+                if (lifetime.aborted) return;
+                if (controller.signal.aborted) {
+                    setUploads((current) => current.filter(({ id }) => id !== upload.id));
+                    return;
+                }
+                const conflict = fileErrorCode(cause) === 'already_exists';
+                const message = fileErrorText(cause, UPLOAD_FAILED);
+                patch({ state: conflict ? 'conflict' : 'failed', error: message });
+                showSnackbar(message);
+            });
+    }, [files, lifetime, uploads]);
+
+    useEffect(() => {
+        if (!pending) return;
+        const beforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+        window.addEventListener('beforeunload', beforeUnload);
+        return () => window.removeEventListener('beforeunload', beforeUnload);
+    }, [pending]);
+
+    useEffect(() => {
+        const active = downloads.filter(({ error }) => !error);
+        if (!active.length || lifetime.aborted) return;
+        let checking = false;
+        const check = async () => {
+            if (checking || lifetime.aborted) return;
+            checking = true;
+            await Promise.all(
+                active.map(async ({ id }) => {
+                    try {
+                        const dto = await files.transfer(id, lifetime);
+                        if (lifetime.aborted) return;
+                        setDownloads((current) => {
+                            if (dto.state === 'completed' || dto.state === 'cancelled') {
+                                return current.filter((row) => row.id !== id);
+                            }
+                            return current.map((row) =>
+                                row.id === id
+                                    ? {
+                                          ...row,
+                                          offset: dto.offset,
+                                          error:
+                                              dto.state === 'active' ? undefined : DOWNLOAD_FAILED,
+                                      }
+                                    : row,
+                            );
+                        });
+                    } catch (cause) {
+                        if (lifetime.aborted) return;
+                        setDownloads((current) =>
+                            current.map((row) =>
+                                row.id === id
+                                    ? { ...row, error: fileErrorText(cause, DOWNLOAD_FAILED) }
+                                    : row,
+                            ),
+                        );
+                    }
+                }),
+            );
+            checking = false;
+        };
+        const timer = window.setInterval(() => void check(), 1800);
+        return () => window.clearInterval(timer);
+    }, [downloads, files, lifetime]);
+
+    const add = (dir: string, selected: File[]) => {
+        if (lifetime.aborted) return;
+        const rows: Upload[] = selected.map((file) => ({
+            id: crypto.randomUUID(),
+            file,
+            dir,
+            name: file.name.normalize('NFC'),
+            state: 'queued',
+            offset: 0,
+        }));
+        const allowed = rows.filter(({ file }) => file.size <= MAX_FILE_BYTES);
+        setNotice(
+            allowed.length < rows.length
+                ? 'Файл слишком большой. Допустимый размер — до 3 ГиБ.'
+                : '',
+        );
+        setUploads((current) => [...current, ...allowed]);
+    };
+    const cancelUpload = (id: string) => {
+        const controller = running.current.get(id);
+        if (controller) {
+            controller.abort();
+            return;
+        }
+        setUploads((current) => current.filter((row) => row.id !== id));
+    };
+    const retryUpload = (id: string, name?: string) => {
+        setUploads((current) =>
+            current.map((row) =>
+                row.id === id
+                    ? {
+                          ...row,
+                          name: name ?? row.name,
+                          state: 'queued',
+                          offset: 0,
+                          error: undefined,
+                      }
+                    : row,
+            ),
+        );
+    };
+    const download = async (entry: WorkspaceEntry) => {
+        if (lifetime.aborted || startingDownloads.current.has(entry.path)) return;
+        startingDownloads.current.add(entry.path);
+        setNotice('');
+        try {
+            const dto = await files.beginDownload(entry.path, lifetime);
+            lifetime.throwIfAborted();
+            if (dto.state !== 'active') throw new Error(DOWNLOAD_FAILED);
+            setDownloads((current) => [
+                ...current,
+                { id: dto.transfer_id, name: entry.name, size: dto.size_bytes, offset: dto.offset },
+            ]);
+            const link = document.createElement('a');
+            link.href = `/api/runtime-sessions/${sessionId}/files/downloads/${dto.transfer_id}`;
+            link.download = entry.name;
+            document.body.append(link);
+            link.click();
+            link.remove();
+        } catch (cause) {
+            if (!lifetime.aborted) setNotice(fileErrorText(cause, DOWNLOAD_FAILED));
+        } finally {
+            startingDownloads.current.delete(entry.path);
+        }
+    };
+    const cancelDownload = async (id: string) => {
+        try {
+            await files.cancel(id);
+            setDownloads((current) => current.filter((row) => row.id !== id));
+        } catch (cause) {
+            if (downloads.some((row) => row.id === id && row.error)) {
+                setDownloads((current) => current.filter((row) => row.id !== id));
+            } else if (!lifetime.aborted) {
+                setNotice(fileErrorText(cause, 'Не удалось отменить скачивание.'));
+            }
+        }
+    };
+
+    return {
+        uploads,
+        downloads,
+        pending,
+        notice,
+        add,
+        cancelUpload,
+        retryUpload,
+        download,
+        cancelDownload,
+    };
+}
+
+type Transfers = ReturnType<typeof useTransfers>;
+
+function progress(offset: number, size: number): number {
+    return size === 0 ? 0 : Math.min(99, Math.floor((offset / size) * 100));
+}
+
+function Progress({ label, value }: { label: string; value: number }) {
+    return (
+        <div className={styles.progress}>
+            <progress
+                key="bar"
+                className={styles.track}
+                max={100}
+                value={value}
+                aria-label={label}
+            />
+            <span key="percent">{value}%</span>
+        </div>
+    );
+}
+
+function RenameUpload({
+    upload,
+    onClose,
+    onRename,
+}: {
+    upload: Upload;
+    onClose: () => void;
+    onRename: (name: string) => void;
+}) {
+    const dot = upload.name.lastIndexOf('.');
+    const suggested =
+        dot > 0
+            ? `${upload.name.slice(0, dot)} (1)${upload.name.slice(dot)}`
+            : `${upload.name} (1)`;
+    const [name, setName] = useState(suggested);
+    const next = name.trim().normalize('NFC');
+    const valid =
+        next &&
+        next !== '.' &&
+        next !== '..' &&
+        next !== upload.name &&
+        !next.includes('/') &&
+        !next.includes('\0') &&
+        new TextEncoder().encode(next).length <= 255;
+    return (
+        <Modal
+            title="Файл с таким именем уже существует"
+            description="Введите другое имя, чтобы сохранить оба файла."
+            initialFocusId="files-conflict-name"
+            onClose={onClose}
+        >
+            <form
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    if (valid) onRename(next);
+                }}
+            >
+                <Input
+                    key="name"
+                    id="files-conflict-name"
+                    label="Имя файла"
+                    value={name}
+                    name="filename"
+                    autocomplete="off"
+                    onValueChange={setName}
+                />
+                <Button key="submit" type="submit" disabled={!valid}>
+                    Загрузить
+                </Button>
+            </form>
+        </Modal>
+    );
+}
+
+/** Список операций с прогрессом, отменой и разрешением конфликтов имён. */
+export function TransferRows({
+    transfers,
+    onDialogChange,
+}: {
+    transfers: Transfers;
+    onDialogChange: (open: boolean) => void;
+}) {
+    const [renaming, setRenaming] = useState<string | null>(null);
+    const conflict = transfers.uploads.find(({ id }) => id === renaming);
+    const setDialog = (id: string | null) => {
+        setRenaming(id);
+        onDialogChange(id !== null);
+    };
+    if (!transfers.uploads.length && !transfers.downloads.length) return null;
+    return (
+        <ul className={styles.transfers} aria-label="Передачи файлов">
+            {transfers.uploads.map((row) => (
+                <li key={row.id} className={styles.transfer}>
+                    <span key="name" className={styles.name} title={row.name}>
+                        {row.name}
+                    </span>
+                    {row.error && (
+                        <span key="error" role="alert">
+                            {row.error}
+                        </span>
+                    )}
+                    {row.state === 'active' && (
+                        <Progress
+                            key="progress"
+                            label={`Загрузка: ${row.name}`}
+                            value={progress(row.offset, row.file.size)}
+                        />
+                    )}
+                    {row.state === 'queued' && <span key="queued">В очереди</span>}
+                    {row.state === 'failed' && (
+                        <button
+                            key="retry"
+                            type="button"
+                            onClick={() => transfers.retryUpload(row.id)}
+                        >
+                            Повторить
+                        </button>
+                    )}
+                    {row.state === 'conflict' && (
+                        <button key="rename" type="button" onClick={() => setDialog(row.id)}>
+                            Выбрать имя
+                        </button>
+                    )}
+                    <button
+                        key="cancel"
+                        type="button"
+                        onClick={() => transfers.cancelUpload(row.id)}
+                    >
+                        {row.error ? 'Убрать' : 'Отменить'}
+                    </button>
+                </li>
+            ))}
+            {transfers.downloads.map((row) => (
+                <li key={row.id} className={styles.transfer}>
+                    <span key="name" className={styles.name} title={row.name}>
+                        {row.name}
+                    </span>
+                    {row.error ? (
+                        <span key="error" role="alert">
+                            {row.error}
+                        </span>
+                    ) : (
+                        <Progress
+                            key="progress"
+                            label={`Скачивание: ${row.name}`}
+                            value={progress(row.offset, row.size)}
+                        />
+                    )}
+                    <button
+                        key="cancel"
+                        type="button"
+                        onClick={() => void transfers.cancelDownload(row.id)}
+                    >
+                        {row.error ? 'Убрать' : 'Отменить'}
+                    </button>
+                </li>
+            ))}
+            {conflict && (
+                <RenameUpload
+                    key="conflict"
+                    upload={conflict}
+                    onClose={() => setDialog(null)}
+                    onRename={(name) => {
+                        transfers.retryUpload(conflict.id, name);
+                        setDialog(null);
+                    }}
+                />
+            )}
+        </ul>
+    );
+}

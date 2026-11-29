@@ -1,4 +1,5 @@
 import {
+    CHUNK_BYTES,
     filesChunkInput,
     filesDeleteInput,
     filesDownloadInput,
@@ -154,12 +155,12 @@ export const files = [
         access: 'authed',
         idleTimeout: IDLE_S,
         input: { from: 'json', validate: filesEventsInput },
-        async handle({ session }, { sessionId, socketId, after }) {
+        async handle({ session, signal }, { sessionId, socketId, after }) {
             const res = await filesFetch(
                 session,
                 sessionId,
                 `events?after=${after}`,
-                { method: 'GET', headers: { 'X-Workspace-Socket': socketId } },
+                { method: 'GET', headers: { 'X-Workspace-Socket': socketId }, signal },
                 EVENTS_TIMEOUT_MS,
             );
             return filesJson(res, workspaceEventsResponse);
@@ -188,8 +189,12 @@ export const files = [
         path: '/api/runtime/files/chunk',
         access: 'authed',
         idleTimeout: IDLE_S,
-        input: { from: 'multipart', validate: filesChunkInput },
-        async handle({ session }, { sessionId, transferId, offset, chunk }) {
+        input: {
+            from: 'multipart',
+            validate: filesChunkInput,
+            multipartLimit: CHUNK_BYTES + 16 * 1024,
+        },
+        async handle({ session, signal }, { sessionId, transferId, offset, chunk }) {
             const body = await chunk.bytes();
             const res = await filesFetch(
                 session,
@@ -199,6 +204,7 @@ export const files = [
                     method: 'POST',
                     headers: { 'Content-Type': 'application/octet-stream' },
                     body,
+                    signal,
                 },
                 CHUNK_TIMEOUT_MS,
             );

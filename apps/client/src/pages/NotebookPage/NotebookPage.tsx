@@ -42,7 +42,8 @@ import {
 import { hideSnackbar, showSnackbar } from '@stores/snackbar';
 import { showToast } from '@stores/toast';
 import { plural } from '@utils/plural';
-import { useForcedColors, useTouchDevice } from '@utils/media';
+import { useForcedColors, useNarrow, useTouchDevice } from '@utils/media';
+import { FILES_BUTTON_ID, FilesPanel } from './files/FilesPanel';
 import { NotebookMenu, RenameDialog, TerminateDialog } from './Actions';
 import { ConflictBanner, ConflictDialog, OrphanDraft } from './Conflict';
 import { Outputs, type NbOutput } from './Output';
@@ -54,7 +55,15 @@ import {
     scrollToCurrent,
     useNotebookSearch,
 } from './search';
-import { cellRun, runtimeButtons, runtimeStatus, saveStatus, type CellRun } from './status';
+import { useSettings } from './settings';
+import {
+    cellRun,
+    runtimeButtons,
+    runtimeStatus,
+    saveStatus,
+    settingsGate,
+    type CellRun,
+} from './status';
 import styles from './NotebookPage.module.css';
 
 /** Сколько скелетонов показывать, пока блокнот загружается */
@@ -81,7 +90,8 @@ const ADD_CODE_ID = 'add-code';
 /** Тексты снекбара по ошибкам сохранения блокнота */
 const ERRORS = {
     save: 'Не удалось сохранить изменения',
-    too_many_cells: 'В блокноте уже 1000 ячеек — больше добавить нельзя',
+    too_many_cells: 'Достигнут лимит ячеек — больше добавить нельзя',
+    settings_unavailable: 'Настройки недоступны, ячейка не добавлена',
     notebook_gone: 'Блокнот недоступен: возможно, его удалили',
 };
 
@@ -95,6 +105,8 @@ const RUNTIME_ERRORS: Record<RuntimeError, string> = {
     failed: 'Не удалось выполнить команду окружения',
     stopFailed: 'Не удалось остановить выполнение',
     interruptFailed: 'Не удалось остановить выполнение',
+    run_all_disabled: 'Запуск всех ячеек отключён',
+    settings_unavailable: 'Настройки недоступны, запуск не выполнен',
 };
 
 /** Сколько миллисекунд подсвечена ячейка после перехода «К выполняемой ячейке» */
@@ -225,6 +237,16 @@ export function NotebookPage() {
     const [attempt, setAttempt] = useState(0);
     const [selected, setSelected] = useState<string | undefined>(undefined);
     /** Открытый диалог удаления: открывается сразу по сессии из стора, сервер уточняет её в фоне */
+    const narrow = useNarrow();
+    const [filesNotebook, setFilesNotebook] = useState<number | null>(null);
+    const filesOpen = filesNotebook === id;
+    const closeFiles = () => {
+        setFilesNotebook(null);
+        const opener = narrow
+            ? document.querySelector<HTMLElement>('#notebook-actions button')
+            : document.getElementById(FILES_BUTTON_ID);
+        opener?.focus();
+    };
     const [deleting, setDeleting] = useState(false);
     /** Открытый диалог меню «Действия с блокнотом» */
     const [dialog, setDialog] = useState<'rename' | 'terminate' | null>(null);
@@ -337,6 +359,8 @@ export function NotebookPage() {
     const ready = load === 'ready' && notebook.confirmed !== null;
     const cells = ready ? notebook.confirmed!.cells : [];
     const locked = structureLocked(notebook);
+    const gate = settingsGate(useSettings(id), cells.length);
+    const addDisabled = locked || !gate.canAdd;
     const isEmpty = ready && cells.length === 0 && notebook.orphans.length === 0;
     const hasToolbar = load !== 'error';
     const execution = ready ? runtimeStatus(runtime) : undefined;
@@ -483,7 +507,7 @@ export function NotebookPage() {
                                     <div key="chips" className={styles.toolChips}>
                                         <AddCellChips
                                             codeId={ADD_CODE_ID}
-                                            disabled={!ready || locked}
+                                            disabled={!ready || addDisabled}
                                             onAdd={handleAdd}
                                         />
                                     </div>
@@ -492,7 +516,19 @@ export function NotebookPage() {
                                     <RuntimeActions
                                         key="runtime"
                                         hasCode={hasCode}
+                                        runAll={gate.runAll}
                                         onJump={jumpToCell}
+                                        files={
+                                            narrow
+                                                ? undefined
+                                                : {
+                                                      open: filesOpen,
+                                                      toggle: () =>
+                                                          filesOpen
+                                                              ? closeFiles()
+                                                              : setFilesNotebook(id),
+                                                  }
+                                        }
                                         search={
                                             searchEnabled
                                                 ? { open: search.open, onOpen: openSearch }
@@ -552,6 +588,7 @@ export function NotebookPage() {
                         <NotebookMenu
                             key="menu"
                             terminate={buttons.terminate}
+                            onFiles={narrow ? () => setFilesNotebook(id) : undefined}
                             onRename={() => setDialog('rename')}
                             onTerminate={() => setDialog('terminate')}
                             onDelete={() => setDeleting(true)}
@@ -574,6 +611,16 @@ export function NotebookPage() {
                 )}
                 {ready && <RuntimeBanner key="runtime" className={styles.column} />}
                 {ready && <ConflictBanner key="conflict" className={styles.column} />}
+                {ready && gate.reason && (
+                    <p
+                        key="limits"
+                        className={clsx(styles.limits, styles.column)}
+                        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+                        role="status"
+                    >
+                        {gate.reason}
+                    </p>
+                )}
                 {ready && !isEmpty && (
                     <div key="body" className={clsx(styles.body, styles.column)}>
                         <ul key="cells" className={styles.cells}>
@@ -622,7 +669,7 @@ export function NotebookPage() {
                                         {row.index < cells.length - 1 && (
                                             <div key="insert" className={styles.insert}>
                                                 <AddCellChips
-                                                    disabled={locked}
+                                                    disabled={addDisabled}
                                                     onAdd={(kind) => handleAdd(kind, row.index + 1)}
                                                 />
                                             </div>
@@ -632,7 +679,7 @@ export function NotebookPage() {
                             )}
                         </ul>
                         <div key="add" className={styles.add}>
-                            <AddCellChips disabled={locked} onAdd={handleAdd} />
+                            <AddCellChips disabled={addDisabled} onAdd={handleAdd} />
                         </div>
                     </div>
                 )}
@@ -643,7 +690,7 @@ export function NotebookPage() {
                         description="Добавьте первую ячейку с кодом или текстом."
                         actionsClassName={styles.chips}
                     >
-                        <AddCellChips disabled={locked} onAdd={handleAdd} />
+                        <AddCellChips disabled={addDisabled} onAdd={handleAdd} />
                     </StateBlock>
                 )}
             </div>
@@ -669,6 +716,7 @@ export function NotebookPage() {
                     onGone={() => navigate({ to: '/' })}
                 />
             )}
+            {ready && <FilesPanel key={`files-${id}`} open={filesOpen} onClose={closeFiles} />}
             <ScrollTop key="scroll-top" />
         </div>
     );

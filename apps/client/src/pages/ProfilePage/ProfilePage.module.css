@@ -51,6 +51,10 @@
     }
 }
 
+.admin {
+    align-self: flex-start;
+}
+
 .title {
     font: var(--font-title);
     letter-spacing: var(--tracking-title);
@@ -64,7 +68,7 @@
     padding: 32px;
     border: 1px solid var(--color-border);
     border-radius: 16px;
-    background: var(--color-surface);
+    background: var(--color-glass);
     backdrop-filter: var(--blur-glass);
 }
 

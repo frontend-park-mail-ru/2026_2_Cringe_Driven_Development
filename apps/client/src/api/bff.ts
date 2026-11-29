@@ -23,7 +23,7 @@ export type JsonInput<P extends BffPath, M extends keyof BffPaths[P] = keyof Bff
     OperationOf<P, M> extends { body: { 'application/json': infer B } } ? B : never;
 
 /** Пользователь, как его отдаёт `users/me`. */
-export type User = Output<'/api/users/me'>;
+export type User = Omit<Output<'/api/users/me'>, 'isAdmin'>;
 
 /** Страница списка блокнотов из `notebooks/list`. */
 export type NotebookListPage = Output<'/api/notebooks/list'>;
@@ -293,6 +293,18 @@ export function onSessionLost(handler: () => void): void {
     sessionLost = handler;
 }
 
+const sessionClosing = new Set<() => void>();
+
+/**
+ * Даёт долгому запросу отмениться перед ожиданием смены сессии.
+ * @param handler обработчик отмены
+ * @returns отключение обработчика
+ */
+export function onSessionClosing(handler: () => void): () => void {
+    sessionClosing.add(handler);
+    return () => sessionClosing.delete(handler);
+}
+
 /**
  * Смена сессии — вход, регистрация, выход, выход со всех устройств или смена пароля. Новые
  * защищённые запросы не стартуют, `call` отправляется после того, как ответили уже отправленные:
@@ -321,6 +333,7 @@ async function runSwitch<T>(call: () => Promise<T>): Promise<T> {
     closing = true;
     lostWhileClosing = false;
     try {
+        for (const handler of sessionClosing) handler();
         while (inflight.size > 0) await Promise.allSettled(inflight);
         let result: T;
         try {

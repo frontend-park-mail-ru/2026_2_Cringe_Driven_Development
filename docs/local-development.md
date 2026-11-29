@@ -40,7 +40,7 @@ Docker-образ BFF. Изменённое поведение проверяй�
 
 Ветка задачи — `web-N`, в PR `Closes #N` создаёт штатную связь с задачей;
 PR требует ревью frontend-ментора. Merge оставляет задачу открытой с `Ready for build`,
-проверенный Release ставит `Ready for release`. Только успешный CD после Health check
+проверенный Release ставит `Ready for release`. Только успешный CD после Switch BFF
 и записи production success закрывает задачу completed и ставит `Done`. Rollback
 меняет Status на `Rollback from production` без переоткрытия; следующий CD возвращает
 `Done`. Ручной reopen после merge и закрытие not planned/duplicate защищены;
@@ -54,11 +54,12 @@ PR требует ревью frontend-ментора. Merge оставляет �
 
 Репозиторий — монорепа на bun workspaces и [Turborepo](https://turborepo.com)
 
-| Каталог            | Пакет          | Что внутри                                                                                                                                                               |
-| ------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `apps/client`      | `@cdd/client`  | клиент: Vite, `src/`, `index.html`                                                                                                                                       |
-| `apps/bff`         | `@cdd/bff`     | BFF: HTTP API на `Bun.serve`, сессия в cookie, пользователь в первом HTML — раздел «BFF» ниже                                                                            |
-| `packages/schemas` | `@cdd/schemas` | типы Go и `GoPaths` — `@cdd/schemas/types`; ручные общие проверки входов браузера и BFF — `@cdd/schemas/validate`; тексты правил логина и пароля — `@cdd/schemas/inputs` |
+| Каталог                 | Пакет                   | Что внутри                                                                                                                                                                                                                                 |
+| ----------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/client`           | `@cdd/client`           | клиент: Vite, `src/`, `index.html`                                                                                                                                                                                                         |
+| `apps/onlineconf-admin` | `@cdd/onlineconf-admin` | админка OnlineConf — отдельная SPA на `/onlineconf/`. Собирается в `apps/client/dist` после клиента как `onlineconf.html` и свои чанки: выходит тем же релизом. В `bun run dev` — свой Vite на `http://127.0.0.1:5174/onlineconf/` без BFF |
+| `apps/bff`              | `@cdd/bff`              | BFF: HTTP API на `Bun.serve`, сессия в cookie, пользователь в первом HTML — раздел «BFF» ниже                                                                                                                                              |
+| `packages/schemas`      | `@cdd/schemas`          | типы Go и `GoPaths` — `@cdd/schemas/types`; ручные общие проверки входов браузера и BFF — `@cdd/schemas/validate`; тексты правил логина и пароля — `@cdd/schemas/inputs`                                                                   |
 
 В корне остаются общее: `spec/` с контрактом, `scripts/` (копия контракта из backend и выкатка), конфиги
 `oxlint` и `oxfmt`, `.env` — его читают и клиент, и скрипты
@@ -86,52 +87,79 @@ PR требует ревью frontend-ментора. Merge оставляет �
 `__Host-Http-session`, CSRF, пользователь в первом HTML (`<script id="bootstrap">`). Устройство — трек
 [BFF](https://docs.cellestial.ru/modules/2/tracks/bff).
 
-| Переменная            | Что это                                                                                                    |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `SESSION_KEY`         | ключ AES-256-GCM сессии: base64 ровно 32 байт (`openssl rand -base64 32`), обязателен                      |
-| `APP_ORIGIN`          | origin приложения без пути (`https://cellestial.ru`) — для CSRF, обязателен                                |
-| `GO_API_URL`          | адрес Go с префиксом API (`http://api:8080/api/v1`), обязателен                                            |
-| `PORT`                | порт BFF, по умолчанию `3000`                                                                              |
-| `BFF_KEY`             | S2S-ключ для Go (`X-BFF-Key`), на двух VPS                                                                 |
-| `HTML_TEMPLATE`       | `index.html` сборки клиента, по умолчанию `/app/client/index.html` (путь в образе)                         |
-| `SERVE_CLIENT_ASSETS` | `1` — BFF сам отдаёт JS и CSS из `assets/` рядом с шаблоном, задаёт `bun run preview`; на проде они на CDN |
-| `SKIP_PUBLIC_FILES`   | `1` — не отдавать манифест и иконки, задаёт `bun run dev`: без сборки клиента их нет                       |
+| Переменная                               | Что это                                                                                                                                                  |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SESSION_KEY`                            | ключ AES-256-GCM сессии: base64 ровно 32 байт (`openssl rand -base64 32`), обязателен                                                                    |
+| `APP_ORIGIN`                             | origin приложения без пути (`https://cellestial.ru`) — для CSRF, обязателен                                                                              |
+| `IDENTITY_API_URL` и `WORKSPACE_API_URL` | адреса Identity и Workspace с префиксом API. В production обязателен HTTPS                                                                               |
+| `ONLINECONF_API_URL`                     | адрес OnlineConf — корень сервиса, без `/api/v1`. Обязателен, в production — HTTPS                                                                       |
+| `GO_API_TLS_CA_FILE`                     | путь к PEM доверенного CA. На стенде `/run/secrets/go-api/ca.crt`                                                                                        |
+| `GO_API_TLS_CERT_FILE`                   | путь к PEM сертификата `cellestial-bff`. На стенде `/run/secrets/go-api/client.crt`                                                                      |
+| `GO_API_TLS_KEY_FILE`                    | путь к приватному ключу. На стенде `/run/secrets/go-api/client.key`                                                                                      |
+| `PORT`                                   | порт BFF, по умолчанию `3000`                                                                                                                            |
+| `BFF_KEY`                                | S2S-ключ для Go (`X-BFF-Key`), на двух VPS                                                                                                               |
+| `HTML_TEMPLATE`                          | `index.html` сборки клиента, по умолчанию `/app/client/index.html` (путь в образе). Рядом BFF берёт `onlineconf.html` админки, кроме `SKIP_PUBLIC_FILES` |
+| `SERVE_CLIENT_ASSETS`                    | `1` — BFF сам отдаёт JS и CSS из `assets/` рядом с шаблоном, задаёт `bun run preview`; на проде они на CDN                                               |
+| `SKIP_PUBLIC_FILES`                      | `1` — не отдавать манифест и иконки, задаёт `bun run dev`: без сборки клиента их нет                                                                     |
 
 По прямому запросу страницы BFF решает, можно ли её открыть (`apps/bff/src/html.ts`). Список путей
 страниц — `PAGES` в `apps/bff/src/pages.ts` (`@cdd/bff/pages`); из него же берут `path` маршруты
 `apps/client/src/routes`, поэтому новая страница добавляется туда.
 
-| Кто                                       | Адрес                                    | Ответ BFF                                                                                                                                                              |
-| ----------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| гость (нет сессии или её не восстановить) | `/login`, `/register`                    | приложение, 200                                                                                                                                                        |
-| гость                                     | `/`, `/notebooks/:id`, неизвестный адрес | `302` на `/login`, блокнот у Go не запрашивается                                                                                                                       |
-| любой                                     | `/404`                                   | приложение со статусом 404, страница «Не найдено»                                                                                                                      |
-| вошедший                                  | неизвестный адрес                        | `302` на `/404`                                                                                                                                                        |
-| вошедший                                  | `/notebooks/:id`                         | блокнот запрашивается у Go до HTML: свой — 200 и блокнот в bootstrap, отсутствующий, чужой (Go отвечает 404 на оба) и некорректный ID — `302` на `/404`, сбой Go — 503 |
+| Кто                                       | Адрес                                    | Ответ BFF                                                                                                                                                                                                                                                 |
+| ----------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| гость (нет сессии или её не восстановить) | `/login`, `/register`                    | приложение, 200                                                                                                                                                                                                                                           |
+| гость                                     | `/`, `/notebooks/:id`, неизвестный адрес | `302` на `/login`, блокнот у Go не запрашивается                                                                                                                                                                                                          |
+| гость                                     | `/onlineconf`, `/onlineconf/*`           | `302` на `/login`, как неизвестный адрес; OnlineConf не вызывается                                                                                                                                                                                        |
+| вошедший                                  | `/onlineconf`, `/onlineconf/*`           | BFF до HTML вызывает OnlineConf `GET /admin/access`: `204` — админка, 200, `private, no-store`; нет роли (`403 forbidden`) — `302` на `/`, сессия сохраняется; конец сессии — `302` на `/login`; сбой OnlineConf или отказ по ключу BFF — 503 без админки |
+| любой                                     | `/404`                                   | приложение со статусом 404, страница «Не найдено»                                                                                                                                                                                                         |
+| вошедший                                  | неизвестный адрес                        | `302` на `/404`                                                                                                                                                                                                                                           |
+| вошедший                                  | `/notebooks/:id`                         | блокнот запрашивается у Go до HTML: свой — 200 и блокнот в bootstrap, отсутствующий, чужой (Go отвечает 404 на оба) и некорректный ID — `302` на `/404`, сбой Go — 503                                                                                    |
 
-Блокнот из bootstrap клиент показывает без начального `notebooks.get`. При переходах внутри SPA
+Блокнот из bootstrap клиент показывает без начального `notebooks.get`. Вошедшему на главной и в
+блокноте BFF кладёт в bootstrap и публичные настройки OnlineConf (`GET /api/v1/onlineconf/me`
+OnlineConf: `notebook_max_cells`, `notebook_run_all`) или `onlineconf: null`, если они недоступны;
+страница открывается и при сбое OnlineConf. Клиент (`readOnlineConf` из `@api/onlineconf`) берёт
+снимок один раз, только для исходных сессии и адреса; дальше — `GET /api/onlineconf/me` без
+админской роли, сбой — ошибка, а не значение по умолчанию. При переходах внутри SPA
 нового HTML нет, и то же поведение повторяет клиент: гость с защищённого или неизвестного маршрута
 уходит на `/login`, вошедший с неизвестного — на `/404`, а `NOT_FOUND` от `notebooks.get` ведёт на
 `/404`.
+
+HTML админки BFF отдаёт только после подтверждения роли (таблица выше), без HTML админки нет и ссылок на её JS и CSS. Админка при старте вызывает `GET /api/onlineconf/access`. BFF передаёт OnlineConf access-токен из
+сессии и `X-BFF-Key`, роль `onlineconf_admin` проверяет OnlineConf по Identity. Ответы: `204` —
+администратор, `401` — нет входа (админка предлагает войти), `403` с `appCode: forbidden` — нет роли
+(отказ, продуктовая сессия не завершается), сбой OnlineConf — `502`. Ключ задаёт полное имя
+(`<scope>.<имя>`). Ключи — `GET /api/onlineconf/keys/list` (`search`, `scope`, `type`) и `/keys/get?name=`,
+`POST /api/onlineconf/keys/create`, `/keys/update` (полная замена, `type` выбирает набор полей) и
+`/keys/delete`; пользователь для списков флага — `GET /api/onlineconf/users/resolve?id=` или `?login=`;
+сохранённое решение флага для пользователя — `GET /api/onlineconf/keys/evaluate?name=&user_id=` → `{ enabled, reason }`. Отказы
+OnlineConf (`validation_error`, `not_found`, `key_name_taken`) приходят в `appCode`. Всё — с той же
+проверкой. Локально API админки проверяется через `bun run preview`: dev-Vite админки работает без BFF.
+
+В интерфейсе `/onlineconf/keys` администратор ищет ключи по названию и фильтрует их по скоупу и типу.
+Отсюда можно создать JSON-конфиг или открыть карточку по адресу `/onlineconf/keys/<имя>`. В карточке
+конфига редактируются JSON-значение и описание. У флага доступна карточка с информацией о ключе.
+Поиск и фильтры списка хранятся в адресе; уход с несохранённой формы требует подтверждения.
 
 Неверная конфигурация или шаблон без ровно одного `<script id="bootstrap" type="application/json">`
 не дают BFF стартовать; в вывод попадают только имена переменных.
 
 Go для BFF выбирается явно, умолчания нет:
 
-- **Состояние на настоящем Go** — `bun run dev` с `GO_API_URL` (адрес с `/api/v1`) и, если Go
+- **Состояние на настоящем Go** — `bun run dev` с `IDENTITY_API_URL` и `WORKSPACE_API_URL` (адрес с `/api/v1`) и, если Go
   проверяет `X-BFF-Key`, `BFF_KEY` в корневом `.env`: свой Go в Docker или разрешённый удалённый
   backend команды через SSH-туннель — production Go, со своими предусловиями
   ([реальный Go](api-contract.md#реальный-go), [туннель](#фронт-с-go-команды-через-ssh-туннель)).
 
-Без `GO_API_URL` `bun run dev` и `bun run preview` завершают BFF с подсказкой до обработки запросов
+Без `IDENTITY_API_URL` и `WORKSPACE_API_URL` `bun run dev` и `bun run preview` завершают BFF с подсказкой до обработки запросов
 (`apps/bff/src/dev.ts`). Перед задачей проверь актуальный контракт по
 [порядку Spec First](api-contract.md#spec-first).
 
 ```sh
 bun run build
 SESSION_KEY=$(openssl rand -base64 32) APP_ORIGIN=http://localhost:3000 \
-  GO_API_URL=http://127.0.0.1:8080/api/v1 BFF_KEY=<ключ Go> HTML_TEMPLATE=apps/client/dist/index.html \
+  IDENTITY_API_URL=http://127.0.0.1:8081/api/v1 WORKSPACE_API_URL=http://127.0.0.1:8082/api/v1 BFF_KEY=<ключ Go> HTML_TEMPLATE=apps/client/dist/index.html \
   bun apps/bff/src/index.ts
 ```
 
@@ -146,7 +174,7 @@ bun run preview  # локальная проверка production-сборки, 
 
 Команда собирает клиент production-конфигом без `RELEASE_SHA` и `CDN_URL` и запускает BFF: HTML с
 bootstrap, `/api/*`, `/sw.js`, манифест, `/offline.html` и JS/CSS сборки идут с одного origin. Go —
-как в `bun run dev`: явный `GO_API_URL` (и `BFF_KEY`) из корневого `.env`, без него BFF не стартует. HMR нет: после изменений клиента запустите команду заново.
+как в `bun run dev`: явный `IDENTITY_API_URL` и `WORKSPACE_API_URL` (и `BFF_KEY`) из корневого `.env`, без него BFF не стартует. HMR нет: после изменений клиента запустите команду заново.
 
 Вход работает: Chrome и Firefox считают `localhost` безопасным и принимают Secure-cookie сессии. Safari
 её по HTTP не принимает, проверяйте в Chrome.
@@ -162,7 +190,7 @@ worker: для этого есть флажок Offline в Application → Servi
 
 ```sh
 bun run image        # turbo run build и docker build -t cdd-bff:local
-SESSION_KEY=$(openssl rand -base64 32) GO_API_URL=http://host.docker.internal:8080/api/v1 \
+SESSION_KEY=$(openssl rand -base64 32) IDENTITY_API_URL=http://host.docker.internal:8081/api/v1 WORKSPACE_API_URL=http://host.docker.internal:8082/api/v1 \
   BFF_KEY=<ключ Go> docker compose -f apps/bff/compose.yml up -d
 curl localhost:3000/health
 ```
@@ -174,7 +202,7 @@ curl localhost:3000/health
 
 `bun run dev` из корня запускает `turbo watch dev`, а он — клиент и BFF на одном origin
 `https://localhost:5173`: Vite собирает и обновляет модули (HMR), HTML страниц и `/api/*` отдаёт
-BFF — с пользователем в `<script id="bootstrap">` и cookie сессии. Нужен адрес Go: `GO_API_URL` (и при
+BFF — с пользователем в `<script id="bootstrap">` и cookie сессии. Нужен адрес Go: `IDENTITY_API_URL` и `WORKSPACE_API_URL` (и при
 необходимости `BFF_KEY`) в корневом `.env`.
 Разовая настройка сертификата — в «Первом запуске» ниже:
 
@@ -192,7 +220,7 @@ BFF — с пользователем в `<script id="bootstrap">` и cookie с�
   берёт `bun run build`.
 - BFF (`apps/bff`, `src/dev.ts`) — шаблон `apps/client/index.html`,
   `APP_ORIGIN=https://localhost:5173`, постоянный dev-ключ сессии: она переживает перезапуск BFF. Go —
-  только `GO_API_URL` из корневого `.env` или окружения, умолчания нет. Остальное тоже перекрывается
+  только `IDENTITY_API_URL` и `WORKSPACE_API_URL` из корневого `.env` или окружения, умолчания нет. Остальное тоже перекрывается
   корневым `.env` (`SESSION_KEY`, …).
   Перезапускает BFF `turbo watch`: при изменении файлов `apps/bff` и пакетов, которые он
   импортирует (`packages/schemas`). `bun --watch` для этого не годится: на Windows он не следит за
@@ -218,16 +246,16 @@ Cookie сессии — `Secure` и с префиксом `__Host-`: нужен 
 
 HTTPS нужен из-за cookie сессии `Secure` с префиксом `__Host-`: по HTTP браузер её не сохранит, вход
 не заработает. Откройте `https://localhost:5173` — после первого запуска сертификат доверенный, без
-предупреждения браузера. Против своего Go — `GO_API_URL=http://127.0.0.1:8080/api/v1` в `.env`.
+предупреждения браузера. Против своего Go — `IDENTITY_API_URL=http://127.0.0.1:8081/api/v1 WORKSPACE_API_URL=http://127.0.0.1:8082/api/v1` в `.env`.
 
-Контракт Go — копия `spec/openapi.json` из backend по Git SHA:
+Контракты Identity и Workspace закреплены по Git SHA backend:
 `bun run contract:fetch` (`main` backend) или `bun run contract:fetch <ветка>`, затем ручная правка типов Go по диффу спеки ([контракт API](api-contract.md)). Клиент контракт Go не
 читает, типы маршрутов (`BffPaths`) берёт из `@cdd/bff`.
 
 ## Фронт с Go команды через SSH-туннель
 
 Локальные клиент и BFF ходят в настоящий Go команды без своего Go в Docker:
-`клиент → локальный BFF → 127.0.0.1:18080 → SSH через gateway → приватный Go API на VPS2:8080`.
+`клиент → локальный BFF → 127.0.0.1:18444/18445 → SSH через gateway → Identity и Workspace на VPS2:8444/8445`.
 На gateway разрешён forwarding только к Go API и SSH VPS2
 ([infra#155](https://github.com/Cringe-Driven-Development-Team/infra/issues/155)), Go API в интернет не
 опубликован: `https://cellestial.ru/api/v1` вместо туннеля не подходит.
@@ -259,6 +287,15 @@ HTTPS нужен из-за cookie сессии `Secure` с префиксом `_
 
     Значение — только в локальном `.env` или окружении: не в Git, примерах, скриншотах и отчётах PR.
 
+4. **Сертификат BFF.** В checkout infra запустите `ansible-playbook -i inventory/ci.yml local-mtls.yml`
+   из каталога `ansible`. Playbook использует Vault для подписи и создаёт ключ локально.
+   Файлы `ca.crt`, `client.crt`, `client.key` в `~/.config/cellestial/mtls/` должны быть доступны
+   текущему пользователю с правами `0400`. Используйте абсолютные пути в `.env`.
+
+BFF в production проверяет HTTPS-адрес и читает все три PEM до запуска HTTP-сервера.
+На стенде файлы монтирует Ansible, а после обновления файлов автоматика infra перезапускает BFF.
+При локальном запуске перезапустите BFF после обновления файлов.
+
 ### Запуск одной командой
 
 В корневом `.env` (в Git не попадает) или окружении:
@@ -267,51 +304,30 @@ HTTPS нужен из-за cookie сессии `Secure` с префиксом `_
 DEV_TUNNEL_SSH_HOST=<алиас gateway из ~/.ssh/config>
 DEV_TUNNEL_BACKEND_HOST=<PRIVATE_IP_VPS2>
 BFF_KEY=<vault_bff_api_key>
+GO_API_TLS_CA_FILE=/absolute/path/to/ca.crt
+GO_API_TLS_CERT_FILE=/absolute/path/to/client.crt
+GO_API_TLS_KEY_FILE=/absolute/path/to/client.key
 ```
 
 ```sh
 bun run dev:tunnel   # туннель, затем bun run dev: https://localhost:5173
 ```
 
-Команда обращается к **production Go** и использует ваш SSH-доступ к gateway: поднимает туннель, как в ручном
-запуске ниже, проверяет `/health` Go и запускает `bun run dev` с `GO_API_URL` туннеля поверх `.env`. Нет
-переменной, занят порт `18080` или туннель не поднялся — команда завершается с причиной, Vite и BFF не
+Команда обращается к **production Go** и использует ваш SSH-доступ к gateway: поднимает туннель и проверяет `/health` всех трёх API и запускает `bun run dev` с `IDENTITY_API_URL`, `WORKSPACE_API_URL` и `ONLINECONF_API_URL` туннеля поверх `.env`. Нет
+переменной, занят порт `18444`, `18445` или `18446` или туннель не поднялся — команда завершается с причиной, Vite и BFF не
 запускаются. Ctrl+C останавливает dev и туннель, обрыв туннеля — dev. Обычный `bun run dev` туннель не
 запускает. Подробности — `scripts/dev/tunnel.ts`.
 
-### Запуск вручную
+### Адреса API
 
-1. В отдельном терминале поднимите туннель и оставьте его работать; остановка — Ctrl+C:
+Для production задайте `IDENTITY_API_URL=https://identity.internal.cellestial.ru:8444/api/v1`
+и `WORKSPACE_API_URL=https://workspace.internal.cellestial.ru:8445/api/v1`, для OnlineConf —
+`ONLINECONF_API_URL=https://onlineconf.internal.cellestial.ru:8446` (без `/api/v1`).
+Сервисы используют общий комплект `GO_API_TLS_*_FILE`. Туннель пробрасывает
+локальные порты 18444, 18445 и 18446 и проверяет DNS SAN каждого сервиса.
 
-    ```sh
-    ssh -N -o ExitOnForwardFailure=yes \
-      -L 127.0.0.1:18080:<PRIVATE_IP_VPS2>:8080 <USER>@<GATEWAY>
-    ```
-
-    Порт слушает только loopback: не добавляйте `-g` и привязку `0.0.0.0`. Отказ gateway ssh не
-    завершает (`ExitOnForwardFailure` ловит только занятый локальный порт), поэтому проверьте туннель:
-    `curl -s http://127.0.0.1:18080/health` → `{"status": "alive"}`.
-
-2. В корневом `.env` (в Git не попадает):
-
-    ```dotenv
-    GO_API_URL=http://127.0.0.1:18080/api/v1
-    BFF_KEY=<vault_bff_api_key>
-    ```
-
-3. Запустите фронт как обычно:
-
-    ```sh
-    bun run dev      # разработка с HMR: https://localhost:5173
-    bun run preview  # локальная проверка production-сборки, включая SW и PWA: http://localhost:4173
-    ```
-
-4. Войдите тестовым аккаунтом. После работы остановите окружения блокнотов и туннель (Ctrl+C).
-   Без туннеля BFF ответит ошибкой Go.
-
-`403 s2s_forbidden` — неверный `BFF_KEY`; `open failed: administratively prohibited` в терминале ssh —
-неверный адрес VPS2 или на gateway не применён `PermitOpen`; отказ соединения на `127.0.0.1:18080` —
-туннель не запущен. В отчёте PR для проверок на Go указываются его ревизия и способ подключения.
+`GET /metrics` возвращает число upstream-вызовов и суммарное время до заголовков
+ответа с метками `service` и `outcome`. Идентификатор запроса доступен в access-логе.
 
 ## Документация кода
 

@@ -1,40 +1,29 @@
-import { createClient, type Transport } from '@cdd-team/http-client';
-import type { GoPaths } from '@cdd/schemas/types';
+import { createClient } from '@cdd-team/http-client';
+import type { IdentityPaths, OnlineConfPaths, WorkspacePaths } from '@cdd/schemas/types';
 
 import { env } from '../env.ts';
+import { observeUpstream } from './metrics.ts';
 import { GoError } from './errors.ts';
+import { createGoFetch } from './fetch.ts';
 
-/** Таймаут вызова Go: до конца чтения тела ответа. */
-const GO_TIMEOUT_MS = 5000;
-
-/**
- * Запрос к Go: дописывает адрес Go (`GO_API_URL`) к пути операции, ставит `X-BFF-Key` (если задан
- * `BFF_KEY`) и таймаут вместе с сигналом вызывающего кода. Ответ не разбирает и HTTP-статусы не
- * толкует. `Authorization` и `X-Request-ID` передаёт вызывающий код.
- * @param path путь операции с query, например `/notebooks/1/content`
- * @param init запрос
- * @param timeoutMs таймаут до конца чтения тела; `null` — без таймаута
- * @returns ответ Go как есть
- */
-export const goFetch = (
-    path: string,
-    init: RequestInit,
-    timeoutMs: number | null,
-): Promise<Response> => {
-    const headers = new Headers(init.headers);
-    if (env.BFF_KEY) headers.set('X-BFF-Key', env.BFF_KEY);
-    const signals = [
-        ...(init.signal ? [init.signal] : []),
-        ...(timeoutMs === null ? [] : [AbortSignal.timeout(timeoutMs)]),
-    ];
-    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
-    return fetch(`${env.GO_API_URL}${path}`, { ...init, headers, signal });
-};
-
-/** Транспорт общего клиента к Go: {@link goFetch} с обычным таймаутом. */
-const bearerFetch: Transport = (path, init) => goFetch(path, init, GO_TIMEOUT_MS);
-
-const client = createClient<GoPaths>({ transport: bearerFetch });
+const identity = createClient<IdentityPaths>({
+    transport: observeUpstream(
+        'identity',
+        createGoFetch(env.IDENTITY_API_URL, env.BFF_KEY, env.identityTls),
+    ),
+});
+const workspace = createClient<WorkspacePaths>({
+    transport: observeUpstream(
+        'workspace',
+        createGoFetch(env.WORKSPACE_API_URL, env.BFF_KEY, env.workspaceTls),
+    ),
+});
+const onlineconf = createClient<OnlineConfPaths>({
+    transport: observeUpstream(
+        'onlineconf',
+        createGoFetch(env.ONLINECONF_API_URL, env.BFF_KEY, env.onlineconfTls),
+    ),
+});
 
 /**
  * Ошибка вызова Go для вызывающего кода: таймаут - `GoError('timeout')`, внешняя отмена (`AbortError`)
@@ -55,10 +44,20 @@ export const toGoError = (err: unknown): unknown => {
  * Вызов операции Go общим клиентом: таймаут и сетевой сбой, в том числе при чтении тела, —
  * `GoError` вида `timeout` и `network`. HTTP-ошибки возвращаются результатом: их толкует `unwrap`.
  */
-export const go: typeof client.request = (...args) =>
-    client.request(...args).catch((err: unknown) => {
-        throw toGoError(err);
-    });
+export const identityRequest: typeof identity.request = (...args) =>
+    identity.request(...args).catch(handleError);
+
+/** Вызов Workspace с общей обработкой ошибок транспорта. */
+export const workspaceRequest: typeof workspace.request = (...args) =>
+    workspace.request(...args).catch(handleError);
+
+/** Вызов OnlineConf с общей обработкой ошибок транспорта. */
+export const onlineconfRequest: typeof onlineconf.request = (...args) =>
+    onlineconf.request(...args).catch(handleError);
+
+function handleError(err: unknown): never {
+    throw toGoError(err);
+}
 
 /**
  * `init` вызова Go без сессии: только `X-Request-ID`.

@@ -1,11 +1,18 @@
 import type { Validator } from '@cdd/schemas/validate';
 
+import { env } from '../env.ts';
 import type { Session } from '../session/session.ts';
 import { GoError } from './errors.ts';
-import { goFetch, toGoError } from './request.ts';
+import { createGoFetch } from './fetch.ts';
+import { observeUpstream } from './metrics.ts';
+import { toGoError } from './request.ts';
 
 /** Таймаут файловой команды: Go ждёт заголовков агента до 30 с. */
 const COMMAND_TIMEOUT_MS = 35_000;
+const fetchWorkspace = observeUpstream(
+    'workspace',
+    createGoFetch(env.WORKSPACE_API_URL, env.BFF_KEY, env.workspaceTls),
+);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null;
@@ -26,7 +33,11 @@ export const filesError = (status: number, body: unknown): GoError =>
     new GoError('http', `Go ответил ${status}`, { status, code: errorCode(body) });
 
 /** Статус отказа, который агент вернул внутри ответа 200: как у тех же кодов вне конверта. */
-const STATUS: Record<string, number> = { workspace_closed: 410, runtime_not_ready: 503 };
+const STATUS = new Map([
+    ['workspace_closed', 410],
+    ['runtime_not_ready', 503],
+    ['rate_limited', 429],
+]);
 
 /**
  * Запрос к файлам runtime-сессии в Go от имени пользователя. Тело ответа не читает.
@@ -47,7 +58,7 @@ export const filesFetch = (
     session.call((auth) => {
         const headers = new Headers(init.headers);
         for (const [key, value] of new Headers(auth.headers)) headers.set(key, value);
-        return goFetch(
+        return fetchWorkspace(
             `/runtime-sessions/${sessionId}/workspace/${tail}`,
             { ...init, headers },
             timeoutMs,
@@ -118,7 +129,7 @@ export async function filesCommand<T>(
     );
     const body = await filesJson(res, envelope);
     if (body.error !== undefined) {
-        throw filesError(STATUS[errorCode(body) ?? ''] ?? 409, body);
+        throw filesError(STATUS.get(errorCode(body) ?? '') ?? 409, body);
     }
     const parsed = validate(body.result);
     if (!parsed.success) throw new GoError('unexpected', 'Файлы: результат не по контракту');

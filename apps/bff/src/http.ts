@@ -4,7 +4,7 @@ import { env } from './env.ts';
 import { ApiError, errorBody, toApiError } from './errors.ts';
 import { createGo, type Go } from './go/api.ts';
 import { logApiError } from './log.ts';
-import { createSession, type Session } from './session/session.ts';
+import { createSession, getRequestId, type Session } from './session/session.ts';
 
 /**
  * Доступ к маршруту: `public` — без сессии (вход, регистрация), `optional` — сессия, если есть,
@@ -14,13 +14,15 @@ export type Access = 'public' | 'optional' | 'authed';
 
 /** Что получает обработчик: сессия запроса, а при `optional` и `authed` — вызовы Go от её имени. */
 type Ctx<A extends Access> = A extends 'public'
-    ? { session: Session }
-    : { session: Session; go: Go };
+    ? { session: Session; signal: AbortSignal }
+    : { session: Session; signal: AbortSignal; go: Go };
 
 /** Откуда вход: query GET, JSON-тело или multipart. */
 type RouteInput = {
     from: 'query' | 'json' | 'multipart';
     validate: Validator<unknown, unknown>;
+    /** Максимум байт тела multipart вместе с заголовками его частей. */
+    multipartLimit?: number;
 };
 
 /** Проверенный вход маршрута для обработчика; без входа — `undefined`. */
@@ -133,6 +135,42 @@ function group<V>(entries: Iterable<[string, V]>): Record<string, V | V[]> {
 const mediaType = (req: globalThis.Request): string =>
     (req.headers.get('Content-Type') ?? '').split(';')[0]!.trim().toLowerCase();
 
+const bodyTooLarge = () => new ApiError(413, 'Тело запроса слишком большое');
+
+/**
+ * Ограничивает multipart до разбора, даже если клиент не прислал `Content-Length`.
+ * @param req запрос с телом multipart
+ * @param max лимит байт
+ */
+async function readMultipart(
+    req: globalThis.Request,
+    max?: number,
+): ReturnType<globalThis.Request['formData']> {
+    if (max === undefined) {
+        return req.formData().catch(() => {
+            throw new ApiError(400, 'Тело — не multipart/form-data');
+        });
+    }
+    if (Number(req.headers.get('Content-Length')) > max) throw bodyTooLarge();
+    let size = 0;
+    const body = req.body?.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, controller) {
+                size += chunk.byteLength;
+                if (size > max) throw bodyTooLarge();
+                controller.enqueue(chunk);
+            },
+        }),
+    );
+    try {
+        return await new Response(body, { headers: req.headers }).formData();
+    } catch (error) {
+        if (error instanceof ApiError) throw error;
+        if (size > max) throw bodyTooLarge();
+        throw new ApiError(400, 'Тело — не multipart/form-data');
+    }
+}
+
 /**
  * Читает и проверяет вход маршрута; тело читается один раз. Неверный content type — 415,
  * неразбираемое тело — 400, вход не по проверке — 400 с проблемами полей. Исключение самой
@@ -155,9 +193,7 @@ async function readInput(input: RouteInput, req: globalThis.Request): Promise<un
         if (mediaType(req) !== 'multipart/form-data') {
             throw new ApiError(415, 'Нужно тело multipart/form-data');
         }
-        const form = await req.formData().catch(() => undefined);
-        if (!form) throw new ApiError(400, 'Тело — не multipart/form-data');
-        raw = group(form.entries());
+        raw = group((await readMultipart(req, input.multipartLimit)).entries());
     }
     const result = input.validate(raw);
     if (!result.success)
@@ -174,18 +210,20 @@ async function readInput(input: RouteInput, req: globalThis.Request): Promise<un
  * @returns ответ API
  */
 export async function serveRoute(def: Route, req: globalThis.Request): Promise<Response> {
-    const headers = new Headers();
+    const requestId = getRequestId(req);
+    const headers = new Headers({ 'X-Request-ID': requestId });
     let session: Session | undefined;
     let status = 200;
     let body: unknown;
     try {
         checkCsrf(req);
-        session = await createSession(req);
-        headers.set('X-Request-ID', session.requestId);
+        session = await createSession(req, requestId);
         if (def.access === 'authed' && !session.active) throw new ApiError(401, 'Нет сессии');
         const input = def.input ? await readInput(def.input, req) : undefined;
         body = await def.handle(
-            def.access === 'public' ? { session } : { session, go: createGo(session) },
+            def.access === 'public'
+                ? { session, signal: req.signal }
+                : { session, signal: req.signal, go: createGo(session) },
             input,
         );
         if (body === undefined) status = 204;
