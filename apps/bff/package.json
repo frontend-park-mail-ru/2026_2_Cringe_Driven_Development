@@ -10,6 +10,7 @@
         "build": "bun build src/index.ts --target bun --outfile dist/bff.js",
         "start": "bun src/index.ts",
         "dev": "bun --env-file=../../.env src/dev.ts",
+        "dev:workspace-mock": "bun --env-file=../../.env dev/workspace-mock.ts",
         "lint": "oxlint",
         "typecheck": "tsc --noEmit"
     },

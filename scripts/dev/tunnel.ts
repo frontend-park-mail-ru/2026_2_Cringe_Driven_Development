@@ -113,11 +113,27 @@ if (!(await Promise.all(endpoints.map(waitHealth))).every(Boolean)) {
 }
 
 console.log(`dev:tunnel: Identity, Workspace и OnlineConf доступны через SSH`);
+const root = join(import.meta.dir, '../..');
+
+/** DEV_WORKSPACE_MOCK=1: Workspace — локальный мок, Identity и OnlineConf остаются через туннель */
+let mock: ReturnType<typeof Bun.spawn> | undefined;
+const devEnv = { ...env };
+if (process.env.DEV_WORKSPACE_MOCK === '1') {
+    mock = Bun.spawn(['bun', 'apps/bff/dev/workspace-mock.ts'], {
+        cwd: root,
+        env,
+        stdio: ['ignore', 'inherit', 'inherit'],
+    });
+    devEnv.WORKSPACE_API_URL = 'http://127.0.0.1:8090/api/v1';
+    delete devEnv.WORKSPACE_API_URL_TLS_SERVER_NAME;
+}
+
 const dev = Bun.spawn(['bun', 'run', 'dev'], {
-    cwd: join(import.meta.dir, '../..'),
-    env,
+    cwd: root,
+    env: devEnv,
     stdio: ['inherit', 'inherit', 'inherit'],
 });
+process.on('exit', () => mock?.kill());
 
 // Ctrl+C получают и dev, и ssh; скрипт ждёт, пока оба завершатся
 let interrupted = false;
