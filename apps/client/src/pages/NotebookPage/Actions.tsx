@@ -132,6 +132,10 @@ export function NotebookMenu({
                     onKeyDown={handleKey}
                 >
                     {items.flatMap((item) => [
+                        // «Поделиться» отделено от действий над блокнотом, как в макете
+                        item.key === 'rename' && onShare && (
+                            <hr key="share-separator" className={styles.separator} />
+                        ),
                         item.key === 'terminate' && (
                             <hr key="separator" className={styles.separator} />
                         ),

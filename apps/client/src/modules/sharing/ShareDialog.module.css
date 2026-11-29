@@ -15,28 +15,9 @@
     gap: 24px;
 }
 
-.invite {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 12px;
-}
-
-.field {
-    flex: 1 1 200px;
-    min-width: 0;
-}
-
-/* вровень с полем, а не с подписью над ним */
+/* по макету в одной строке с полем и на телефоне: сжимается поле */
 .inviteButton {
     flex: none;
-    margin-top: 30px;
-
-    /* под полем отступ подписи не нужен */
-    @media (max-width: 480px) {
-        flex: 1;
-        margin-top: 0;
-    }
 }
 
 .text {

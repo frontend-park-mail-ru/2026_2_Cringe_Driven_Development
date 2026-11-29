@@ -5,6 +5,17 @@
     width: 100%;
 }
 
+.row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    & > .control {
+        flex: 1;
+        min-width: 0;
+    }
+}
+
 .label {
     font: var(--font-caption);
     color: var(--color-text-secondary);

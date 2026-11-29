@@ -138,7 +138,7 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
             sharingRef.current = next;
             setLoad(next);
             if ('invite' in change) {
-                setLogin((current) => (current === change.invite ? '' : current));
+                setLogin((current) => (current.trim() === change.invite ? '' : current));
             }
             const text = successText(change);
             if (text) showToast(text);
@@ -159,7 +159,9 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
     };
 
     const invite = (value: string) => {
-        if (value) void apply({ invite: value });
+        // вставленный логин часто приходит с пробелами по краям
+        const wanted = value.trim();
+        if (wanted) void apply({ invite: wanted });
     };
 
     const copy = async (url: string) => {
@@ -209,39 +211,37 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
             )}
             {sharing && (
                 <div key="content" className={styles.content}>
-                    <div key="invite" className={styles.invite}>
-                        <div key="field" className={styles.field}>
-                            <Input
-                                id={LOGIN_ID}
-                                label="Пригласить по логину"
-                                name="login"
-                                value={login}
-                                placeholder="Логин пользователя"
-                                autocomplete="off"
-                                reserveMessage={false}
-                                error={fieldError}
-                                onValueChange={(value) => {
-                                    setLogin(value);
-                                    setFieldError(undefined);
+                    <Input
+                        key="invite"
+                        id={LOGIN_ID}
+                        label="Пригласить по логину"
+                        name="login"
+                        value={login}
+                        placeholder="Логин пользователя"
+                        autocomplete="off"
+                        reserveMessage={false}
+                        error={fieldError}
+                        onValueChange={(value) => {
+                            setLogin(value);
+                            setFieldError(undefined);
+                        }}
+                        onEnter={invite}
+                        aside={
+                            <Button
+                                variant={login ? 'primary' : 'secondary'}
+                                className={styles.inviteButton}
+                                disabled={!login || (busy && !(pending && 'invite' in pending))}
+                                loading={pending && 'invite' in pending}
+                                onClick={() => {
+                                    // значение из поля: state мог ещё не перерисоваться
+                                    const field = document.getElementById(LOGIN_ID);
+                                    invite((field as HTMLInputElement | null)?.value ?? login);
                                 }}
-                                onEnter={invite}
-                            />
-                        </div>
-                        <Button
-                            key="button"
-                            variant={login ? 'primary' : 'secondary'}
-                            className={styles.inviteButton}
-                            disabled={!login || (busy && !(pending && 'invite' in pending))}
-                            loading={pending && 'invite' in pending}
-                            onClick={() => {
-                                // значение из поля: state мог ещё не перерисоваться
-                                const field = document.getElementById(LOGIN_ID);
-                                invite((field as HTMLInputElement | null)?.value ?? login);
-                            }}
-                        >
-                            Пригласить
-                        </Button>
-                    </div>
+                            >
+                                Пригласить
+                            </Button>
+                        }
+                    />
                     <div key="access" className={styles.section}>
                         <h3 key="title" className={styles.text}>
                             Есть доступ

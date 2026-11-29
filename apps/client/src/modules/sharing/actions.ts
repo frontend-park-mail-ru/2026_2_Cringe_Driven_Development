@@ -2,8 +2,13 @@ import type { NotebookSharing } from '@cdd/schemas/types';
 import { api } from '@api/bff';
 import { sharingInput, type Change } from './state';
 
+/** Последнее отправленное изменение настроек */
+let saving: Promise<unknown> = Promise.resolve();
+
 /** Настройки доступа блокнота. */
-export function loadSharing(notebookId: number): Promise<NotebookSharing> {
+export async function loadSharing(notebookId: number): Promise<NotebookSharing> {
+    // диалог открыли заново во время запроса: до его конца сервер может отдать прежние настройки
+    await saving.catch(() => {});
     return api('GET', '/api/sharing/get', { params: { query: { notebookId } } });
 }
 
@@ -19,8 +24,10 @@ export function saveSharing(
     sharing: NotebookSharing,
     change: Change,
 ): Promise<NotebookSharing> {
-    return api('POST', '/api/sharing/update', {
+    const request = api('POST', '/api/sharing/update', {
         contentType: 'application/json',
         body: { notebookId, ...sharingInput(sharing, change) },
     });
+    saving = request;
+    return request;
 }
