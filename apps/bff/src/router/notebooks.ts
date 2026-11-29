@@ -23,6 +23,7 @@ export const notebooks = [
         method: 'GET',
         path: '/api/notebooks/get',
         access: 'authed',
+        noStore: true,
         input: { from: 'query', validate: getNotebookInput },
         handle: ({ go }, input) => loadNotebook(go, input.id),
     }),

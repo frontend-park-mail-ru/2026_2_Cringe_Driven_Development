@@ -13,6 +13,33 @@ const ACCESS: Record<string, () => Response> = {
 };
 const accessCalls: string[] = [];
 
+const META = {
+    id: 1,
+    name: 'n',
+    cells: [],
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    access: {
+        is_owner: false,
+        can_edit: false,
+        can_manage_sharing: false,
+        can_comment: false,
+        can_clone: false,
+    },
+    cell_comments_count: {},
+};
+const CONTENT = { hash: 'a'.repeat(64), cells: [] };
+const SHARE = 'a'.repeat(22);
+/** Ответы Workspace, зависящие от прав доступа */
+const WORKSPACE: Record<string, unknown> = {
+    '/workspace/notebooks/1': META,
+    '/workspace/notebooks/1/content': CONTENT,
+    '/workspace/notebooks/1/sharing': { readers: [], link_token: SHARE },
+    [`/workspace/shared/${SHARE}`]: META,
+    [`/workspace/shared/${SHARE}/content`]: CONTENT,
+    '/workspace/runtime-sessions/active': { active_session: null },
+};
+
 const go = Bun.serve({
     port: 0,
     fetch(req) {
@@ -27,6 +54,8 @@ const go = Bun.serve({
             return Response.json({ id: 1, login: 'u', avatar_url: null, has_2fa: false });
         }
         if (pathname === '/identity/auth/refresh') return new Response(null, { status: 401 });
+        const workspace = WORKSPACE[pathname];
+        if (workspace) return Response.json(workspace);
         return new Response(null, { status: 404 });
     },
 });
@@ -187,4 +216,28 @@ test('guest on a share link returns to it after login; other addresses carry no 
     expect(await locationOf(path)).toBe(`/login?next=${encodeURIComponent(path)}`);
     expect(await locationOf('/p/short')).toBe('/login');
     expect(await locationOf('/notebooks/1')).toBe('/login');
+});
+
+const api = (path: string, body?: object) =>
+    fetch(`http://127.0.0.1:${bff.port}${path}`, {
+        method: body ? 'POST' : 'GET',
+        headers: {
+            'X-CSRF': '1',
+            Origin: 'https://app.test',
+            'Content-Type': 'application/json',
+            Cookie: cookies.user!,
+        },
+        body: body && JSON.stringify(body),
+    });
+
+test('ответы, зависящие от прав доступа, не кешируются', async () => {
+    for (const res of [
+        await api(`/api/shared/get?token=${SHARE}`),
+        await api('/api/notebooks/get?id=1'),
+        await api('/api/sharing/get?notebookId=1'),
+        await api('/api/sharing/update', { notebookId: 1, readers: [], link: true }),
+    ]) {
+        expect(res.status).toBe(200);
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+    }
 });
