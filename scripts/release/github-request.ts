@@ -46,6 +46,9 @@ export class GitHubRequestError extends ReleaseError {
     }
 }
 
+/** Итог запроса с сообщением из разрешённых полей диагностики. */
+export class GitHubOperationError extends ReleaseError {}
+
 const MAX_DATE = 8.64e15;
 const clockDefault: RetryClock = {
     now: () => Date.now(),
@@ -127,7 +130,7 @@ export async function runGitHubRequest<T>(
                     : '';
             const message = `GitHub ${operation} ${failureFields(details)} attempt=${attempt} decision=${retry ? 'retry' : 'stop'}${timing}`;
             console.warn(message);
-            if (!retry) throw new ReleaseError(message);
+            if (!retry) throw new GitHubOperationError(message);
             if (
                 details.category === 'rate-limit' &&
                 details.retryAfterMs === undefined &&
@@ -198,7 +201,7 @@ export async function gitHubTransfer<T>(
 }
 
 /** Проверяет HTTP-статус и распознаёт признаки лимита без вывода тела. */
-export async function checkGitHubHttp(res: Response): Promise<void> {
+export async function checkGitHubHttp(res: Response, signal: AbortSignal): Promise<void> {
     if (res.ok) return;
     if (res.status === 429 || res.status === 403) {
         const timing = limitTiming(res);
@@ -209,7 +212,11 @@ export async function checkGitHubHttp(res: Response): Promise<void> {
             timing.retryAt !== undefined
         )
             throw rateLimit(res, timing, 'response');
-        const body: unknown = await res.json().catch(() => undefined);
+        const body: unknown = await readGitHubJson(res, signal).catch((error: unknown) => {
+            if (error instanceof GitHubRequestError && error.details.category === 'invalid-json')
+                return undefined;
+            throw error;
+        });
         if (
             body &&
             typeof body === 'object' &&

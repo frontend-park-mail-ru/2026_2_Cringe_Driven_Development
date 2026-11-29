@@ -2,7 +2,15 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { linkedIssues, type LinkedIssue } from './catalog.ts';
 import { checkSha, isSha, need, output, ReleaseError } from './env.ts';
 import { api, runUrl } from './github.ts';
-import { findRelease, listReleases, tagOf, verifyRelease } from './releases.ts';
+import { GitHubOperationError } from './github-request.ts';
+import {
+    findRelease,
+    listReleases,
+    ReleaseVerificationError,
+    tagOf,
+    verifyRelease,
+    type GitHubRelease,
+} from './releases.ts';
 
 /** Состав конкретного диапазона, независимо от Telegram и доски. */
 export interface ChangeReport {
@@ -231,11 +239,33 @@ export function releaseBody(
     ].join('\n\n');
 }
 
+class PublicationBaseError extends ReleaseError {
+    constructor(
+        readonly sha: string,
+        error: unknown,
+    ) {
+        const detail =
+            error instanceof GitHubOperationError || error instanceof ReleaseVerificationError
+                ? error.message
+                : 'Некорректный ответ при проверке выпуска';
+        super(`Проверка базы sha=${sha}: ${detail}`);
+    }
+}
+
+async function verifyPublicationBase(release: GitHubRelease, sha: string) {
+    checkSha(sha);
+    try {
+        return await verifyRelease(release, sha);
+    } catch (error) {
+        throw new PublicationBaseError(sha, error);
+    }
+}
+
 /** Ближайший first-parent предок с опубликованным Release и проверенным manifest. */
 async function publicationBase(sha: string, repoDir: string): Promise<string | null> {
     const published = await findRelease(sha);
     if (published && !published.draft)
-        return (await verifyRelease(published, sha)).notification.base_sha;
+        return (await verifyPublicationBase(published, sha)).notification.base_sha;
     const git = Bun.spawnSync(['git', 'rev-list', '--first-parent', checkSha(sha)], {
         cwd: repoDir,
     });
@@ -249,7 +279,7 @@ async function publicationBase(sha: string, repoDir: string): Promise<string | n
     for (const ancestor of ancestors) {
         const release = releases.get(tagOf(ancestor));
         if (release) {
-            await verifyRelease(release, ancestor);
+            await verifyPublicationBase(release, ancestor);
             return ancestor;
         }
     }
@@ -277,7 +307,8 @@ export async function reportRelease(kind: string, sha: string, repoDir: string):
             ? await readChangeReport(need('GITHUB_REPOSITORY'), base, head)
             : { baseSha: null, headSha: sha, prs: [], issues: [], complete: false };
         reportUrl = writeChangeSummary(report);
-    } catch {
+    } catch (error) {
+        if (error instanceof PublicationBaseError) console.warn(error.message);
         console.warn(
             '::warning::Состав выпуска недоступен; результат операции сохраняется без полного отчёта',
         );

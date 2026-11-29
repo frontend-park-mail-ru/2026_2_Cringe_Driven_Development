@@ -132,7 +132,7 @@ export async function api<T>(
                     }),
                 signal,
             );
-            await checkGitHubHttp(res);
+            await checkGitHubHttp(res, signal);
             return (res.status === 204 ? undefined : await readGitHubJson(res, signal)) as T;
         },
     );
@@ -170,7 +170,7 @@ export async function graphql<T>(
                     }),
                 signal,
             );
-            await checkGitHubHttp(res);
+            await checkGitHubHttp(res, signal);
             return readGitHubGraphql<T>(await readGitHubJson(res, signal), res);
         },
     );

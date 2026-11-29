@@ -8,6 +8,12 @@ import { distArchive, imageArchive } from './archives.ts';
 import { readTrustedRun } from './catalog.ts';
 import { ReleaseError, checkSha, isSha, need, output } from './env.ts';
 import { api, runUrl, type NotificationMetadata } from './github.ts';
+import {
+    checkGitHubHttp,
+    GitHubRequestError,
+    gitHubTransfer,
+    runGitHubRequest,
+} from './github-request.ts';
 import { checkImage, checkImageRef } from './image.ts';
 
 const DIST_ASSET = 'frontend-dist.tar.gz';
@@ -98,19 +104,23 @@ export function runIdOf(url: unknown): number {
     return Number(id);
 }
 
+/** Нарушенное условие проверки выпуска с безопасным сообщением. */
+export class ReleaseVerificationError extends ReleaseError {}
+
 function object(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function exactKeys(value: Record<string, unknown>, keys: string[], what: string): void {
     if (Object.keys(value).toSorted().join() !== keys.toSorted().join())
-        throw new ReleaseError(`${what}: ожидаются ровно поля ${keys.join(', ')}`);
+        throw new ReleaseVerificationError(`${what}: ожидаются ровно поля ${keys.join(', ')}`);
 }
 
 const positive = (value: unknown): boolean =>
     typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 
-const fail = (field: string) => new ReleaseError(`release.json: некорректное поле ${field}`);
+const fail = (field: string) =>
+    new ReleaseVerificationError(`release.json: некорректное поле ${field}`);
 
 /**
  * Проверяет release.json без сети: точный набор полей, SHA, образ по digest, каталог CDN, URL
@@ -120,7 +130,7 @@ const fail = (field: string) => new ReleaseError(`release.json: некоррек
  * @returns проверенный manifest
  */
 export function checkManifest(value: unknown, sha: string): ReleaseManifest {
-    if (!object(value)) throw new ReleaseError('release.json: ожидается объект');
+    if (!object(value)) throw new ReleaseVerificationError('release.json: ожидается объект');
     exactKeys(
         value,
         [
@@ -136,13 +146,26 @@ export function checkManifest(value: unknown, sha: string): ReleaseManifest {
         'release.json',
     );
     if (value.sha !== sha) throw fail('sha');
-    checkImageRef(value.image_ref as string);
+    if (typeof value.image_ref !== 'string') throw fail('image_ref');
+    try {
+        checkImageRef(value.image_ref);
+    } catch {
+        throw fail('image_ref');
+    }
     if (typeof value.image_id !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(value.image_id))
         throw fail('image_id');
     if (value.assets !== assetsOf(sha)) throw fail('assets');
-    runIdOf(value.ci_run);
+    try {
+        runIdOf(value.ci_run);
+    } catch {
+        throw fail('ci_run');
+    }
     if (!positive(value.ci_run_attempt)) throw fail('ci_run_attempt');
-    runIdOf(value.publication_run);
+    try {
+        runIdOf(value.publication_run);
+    } catch {
+        throw fail('publication_run');
+    }
     const notification = value.notification;
     if (!object(notification)) throw fail('notification');
     exactKeys(notification, ['base_sha', 'report_url', 'run_attempt'], 'release.json notification');
@@ -175,11 +198,13 @@ export function parseSums(text: string): Record<string, string> {
     for (const line of lines) {
         const match = /^([0-9a-f]{64}) {2}(\S+)$/.exec(line);
         if (!match || !SUMMED.includes(match[2]!) || (match[2] as string) in sums)
-            throw new ReleaseError(`SHA256SUMS: неожиданная строка '${line}'`);
+            throw new ReleaseVerificationError(
+                'SHA256SUMS: неверный формат, имя файла или повтор суммы',
+            );
         sums[match[2]!] = match[1]!;
     }
     if (Object.keys(sums).length !== SUMMED.length)
-        throw new ReleaseError(`SHA256SUMS: нужны суммы ${SUMMED.join(', ')}`);
+        throw new ReleaseVerificationError(`SHA256SUMS: нужны суммы ${SUMMED.join(', ')}`);
     return sums;
 }
 
@@ -208,11 +233,14 @@ export async function findRelease(sha: string): Promise<GitHubRelease | undefine
 }
 
 /** Фактический commit тега; аннотированный тег разыменовывается. */
-async function tagCommit(tag: string): Promise<string> {
-    let ref = (await api<{ object: { sha: string; type: string } }>(`/git/ref/tags/${tag}`)).object;
-    if (ref.type === 'tag')
-        ref = (await api<{ object: typeof ref }>(`/git/tags/${ref.sha}`)).object;
-    if (ref.type !== 'commit') throw new ReleaseError(`Тег ${tag} указывает не на commit`);
+async function tagCommit(tag: string, sha: string): Promise<string> {
+    let ref = (
+        await api<{ object: { sha: string; type: string } }>(`/git/ref/tags/${tag}`, {}, { sha })
+    ).object;
+    if (ref?.type === 'tag' && typeof ref.sha === 'string' && isSha(ref.sha))
+        ref = (await api<{ object: typeof ref }>(`/git/tags/${ref.sha}`, {}, { sha })).object;
+    if (ref?.type !== 'commit')
+        throw new ReleaseVerificationError('Тег выпуска должен указывать на commit');
     return ref.sha;
 }
 
@@ -226,27 +254,48 @@ function authHeaders(): Record<string, string> {
 const hexOf = (asset: ReleaseAsset): string => asset.digest!.slice('sha256:'.length);
 
 /** Скачивает небольшой asset и сверяет с digest GitHub; ссылка хранилища — без токена GitHub. */
-async function downloadAsset(asset: ReleaseAsset): Promise<string> {
+async function downloadAsset(asset: ReleaseAsset, sha: string): Promise<string> {
     if (asset.size > SMALL_ASSET)
-        throw new ReleaseError(`${asset.name} больше ${SMALL_ASSET} байт`);
+        throw new ReleaseVerificationError(`${asset.name} больше ${SMALL_ASSET} байт`);
+    if (!positive(asset.id)) throw new ReleaseVerificationError(`Некорректный ID ${asset.name}`);
     const base = process.env.GITHUB_API_URL || 'https://api.github.com';
-    const signal = AbortSignal.timeout(20_000);
-    let res = await fetch(
-        `${base}/repos/${need('GITHUB_REPOSITORY')}/releases/assets/${asset.id}`,
-        {
-            headers: { ...authHeaders(), Accept: 'application/octet-stream' },
-            redirect: 'manual',
-            signal,
+    const endpoint = `${base}/repos/${need('GITHUB_REPOSITORY')}/releases/assets/${asset.id}`;
+    const headers = { ...authHeaders(), Accept: 'application/octet-stream' };
+    return runGitHubRequest(
+        { operation: 'download-release-asset', kind: 'read', sha, asset: asset.name },
+        async (signal) => {
+            let res = await gitHubTransfer(
+                () => fetch(endpoint, { headers, redirect: 'manual', signal }),
+                signal,
+            );
+            const location = res.headers.get('location');
+            if (res.status >= 300 && res.status < 400 && location) {
+                const url = URL.parse(location);
+                if (url?.protocol !== 'https:' && url?.protocol !== 'http:')
+                    throw new GitHubRequestError({
+                        stage: 'response',
+                        category: 'invalid-endpoint',
+                        status: res.status,
+                        requestId: res.headers.get('x-github-request-id') ?? undefined,
+                    });
+                res = await gitHubTransfer(() => fetch(url, { signal }), signal);
+            }
+            await checkGitHubHttp(res, signal);
+            const bytes = new Uint8Array(
+                await gitHubTransfer(() => res.arrayBuffer(), signal, res),
+            );
+            const details = {
+                stage: 'body' as const,
+                status: res.status,
+                requestId: res.headers.get('x-github-request-id') ?? undefined,
+            };
+            if (bytes.length !== asset.size)
+                throw new GitHubRequestError({ ...details, category: 'integrity-size' });
+            if (sha256(bytes) !== hexOf(asset))
+                throw new GitHubRequestError({ ...details, category: 'integrity-digest' });
+            return new TextDecoder().decode(bytes);
         },
     );
-    const location = res.headers.get('location');
-    if (res.status >= 300 && res.status < 400 && location) res = await fetch(location, { signal });
-    if (!res.ok) throw new ReleaseError(`Не скачивается ${asset.name}: ${res.status}`);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.length !== asset.size) throw new ReleaseError(`${asset.name}: размер не совпадает`);
-    if (sha256(bytes) !== hexOf(asset))
-        throw new ReleaseError(`${asset.name} не совпадает с digest`);
-    return new TextDecoder().decode(bytes);
 }
 
 /**
@@ -258,28 +307,28 @@ function checkAssets(release: GitHubRelease, names: string[]): Map<string, Relea
     const byName = new Map<string, ReleaseAsset>();
     for (const asset of release.assets) {
         if (!ASSETS.includes(asset.name) || byName.has(asset.name))
-            throw new ReleaseError(`${release.tag_name}: лишний или повторный asset ${asset.name}`);
+            throw new ReleaseVerificationError('Выпуск содержит лишний или повторный asset');
         byName.set(asset.name, asset);
     }
     for (const name of names) {
         const asset = byName.get(name);
         if (!asset || asset.state !== 'uploaded')
-            throw new ReleaseError(`${release.tag_name}: нет загруженного ${name}`);
+            throw new ReleaseVerificationError(`нет загруженного ${name}`);
         if (!(asset.size > 0 && asset.size < MAX_ASSET_SIZE))
-            throw new ReleaseError(`${release.tag_name}: размер ${name} вне (0, 2 GiB)`);
+            throw new ReleaseVerificationError(`размер ${name} вне (0, 2 GiB)`);
         if (!/^sha256:[0-9a-f]{64}$/.test(asset.digest ?? ''))
-            throw new ReleaseError(`${release.tag_name}: у ${name} нет digest GitHub`);
+            throw new ReleaseVerificationError(`у ${name} нет digest GitHub`);
     }
     return byName;
 }
 
 async function readManifestAsset(asset: ReleaseAsset, sha: string): Promise<ReleaseManifest> {
-    const text = await downloadAsset(asset);
+    const text = await downloadAsset(asset, sha);
     try {
         return checkManifest(JSON.parse(text), sha);
     } catch (error) {
         if (error instanceof ReleaseError) throw error;
-        throw new ReleaseError('release.json: некорректный JSON');
+        throw new ReleaseVerificationError('release.json: некорректный JSON');
     }
 }
 
@@ -296,11 +345,11 @@ export async function checkSource(manifest: ReleaseManifest): Promise<void> {
         ci.sha !== manifest.sha ||
         manifest.ci_run_attempt > ci.attempt
     )
-        throw new ReleaseError(`Недоверенный источник сборки ${manifest.sha}`);
+        throw new ReleaseVerificationError(`Недоверенный источник сборки ${manifest.sha}`);
     const attempt = manifest.notification.run_attempt;
     if (manifest.publication_run === manifest.ci_run) {
         if (attempt < manifest.ci_run_attempt || attempt > ci.attempt)
-            throw new ReleaseError(`Недоверенная попытка публикации ${manifest.sha}`);
+            throw new ReleaseVerificationError(`Недоверенная попытка публикации ${manifest.sha}`);
         return;
     }
     const publication = await readTrustedRun(runIdOf(manifest.publication_run));
@@ -309,7 +358,7 @@ export async function checkSource(manifest: ReleaseManifest): Promise<void> {
         publication.url !== manifest.publication_run ||
         attempt > publication.attempt
     )
-        throw new ReleaseError(`Недоверенный источник публикации ${manifest.sha}`);
+        throw new ReleaseVerificationError(`Недоверенный источник публикации ${manifest.sha}`);
 }
 
 /**
@@ -326,23 +375,27 @@ export async function verifyRelease(
     draft = false,
 ): Promise<ReleaseManifest> {
     const tag = tagOf(checkSha(sha));
-    if (release.tag_name !== tag) throw new ReleaseError(`Release ${release.tag_name} — не ${tag}`);
-    if (release.prerelease) throw new ReleaseError(`${tag} — prerelease`);
+    if (release.tag_name !== tag)
+        throw new ReleaseVerificationError(`Тег выпуска должен быть ${tag}`);
+    if (release.prerelease) throw new ReleaseVerificationError(`${tag} — prerelease`);
     if (draft) {
         if (!release.draft || release.target_commitish !== sha)
-            throw new ReleaseError(`Draft ${tag} не на ${sha}`);
+            throw new ReleaseVerificationError(`Draft ${tag} не на ${sha}`);
     } else {
-        if (release.draft) throw new ReleaseError(`${tag} — draft, выпуск не готов`);
+        if (release.draft) throw new ReleaseVerificationError(`${tag} — draft, выпуск не готов`);
         if (release.immutable !== true)
-            throw new ReleaseError(`${tag} не immutable: включите immutable releases`);
-        const commit = await tagCommit(tag);
-        if (commit !== sha) throw new ReleaseError(`Тег ${tag} указывает на ${commit}`);
+            throw new ReleaseVerificationError(`${tag} не immutable: включите immutable releases`);
+        const commit = await tagCommit(tag, sha);
+        if (commit !== sha)
+            throw new ReleaseVerificationError(`Commit тега ${tag} не совпадает с SHA выпуска`);
     }
     const assets = checkAssets(release, ASSETS);
-    const sums = parseSums(await downloadAsset(assets.get(SUMS_ASSET)!));
+    const sums = parseSums(await downloadAsset(assets.get(SUMS_ASSET)!, sha));
     for (const name of SUMMED)
         if (sums[name] !== hexOf(assets.get(name)!))
-            throw new ReleaseError(`SHA256SUMS: сумма ${name} не совпадает с digest GitHub`);
+            throw new ReleaseVerificationError(
+                `SHA256SUMS: сумма ${name} не совпадает с digest GitHub`,
+            );
     const manifest = await readManifestAsset(assets.get(MANIFEST_ASSET)!, sha);
     await checkSource(manifest);
     return manifest;
