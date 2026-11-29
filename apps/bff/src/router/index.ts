@@ -1,6 +1,7 @@
 import type { PathsOf } from '../http.ts';
 import { auth } from './auth.ts';
 import { cells } from './cells.ts';
+import { comments } from './comments.ts';
 import { notebooks } from './notebooks.ts';
 import { onlineconf } from './onlineconf.ts';
 import { runtime } from './runtime.ts';
@@ -14,6 +15,7 @@ export const routes = [
     ...twoFactor,
     ...notebooks,
     ...cells,
+    ...comments,
     ...runtime,
     ...onlineconf,
 ] as const;
