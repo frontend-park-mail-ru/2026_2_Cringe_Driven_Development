@@ -267,7 +267,7 @@ export interface WorkspaceEntry {
     name: string;
     path: string;
     type: 'directory' | 'file' | 'symlink' | 'unsupported';
-    size_bytes: number | null;
+    size_bytes?: number | null;
     modified_at: string;
     version: string;
     actions: ('list' | 'download' | 'rename' | 'delete')[];

@@ -3,9 +3,10 @@ import type { Validator } from '@cdd/schemas/validate';
 import { env } from '../env.ts';
 import type { Session } from '../session/session.ts';
 import { GoError } from './errors.ts';
-import { createGoFetch } from './fetch.ts';
+import { createGoFetch, GO_TIMEOUT_MS } from './fetch.ts';
 import { observeUpstream } from './metrics.ts';
 import { toGoError } from './request.ts';
+import { workspaceCheckResponse } from './responses.ts';
 
 /** Таймаут файловой команды: Go ждёт заголовков агента до 30 с. */
 const COMMAND_TIMEOUT_MS = 35_000;
@@ -97,7 +98,7 @@ const envelope: Validator<Record<string, unknown>> = (input) =>
 /**
  * Файловая команда: конверт протокола собирает BFF, отказ внутри ответа 200 становится ошибкой.
  * @param session сессия запроса
- * @param sessionId runtime-сессия, она же generation файлов
+ * @param sessionId runtime-сессия
  * @param socketId подписчик: вкладка браузера
  * @param command тип и поля команды
  * @param validate проверка результата
@@ -110,6 +111,10 @@ export async function filesCommand<T>(
     command: { type: string } & Record<string, unknown>,
     validate: Validator<T>,
 ): Promise<T> {
+    const check = await filesFetch(session, sessionId, 'check', { method: 'GET' }, GO_TIMEOUT_MS);
+    const { workspace_generation, ready } = await filesJson(check, workspaceCheckResponse);
+    if (!ready) throw filesError(503, { code: 'runtime_not_ready' });
+
     const res = await filesFetch(
         session,
         sessionId,
@@ -122,7 +127,7 @@ export async function filesCommand<T>(
                 protocol_version: 1,
                 request_id: crypto.randomUUID(),
                 session_id: sessionId,
-                workspace_generation: sessionId,
+                workspace_generation,
             }),
         },
         COMMAND_TIMEOUT_MS,

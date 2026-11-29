@@ -8,8 +8,14 @@ import { GoError } from './errors.ts';
 import { filesCommand, filesError, filesFetch, filesJson } from './files.ts';
 
 const ID = '3fe04fa8-51eb-4b60-8051-a172aa1d53e7';
+const GENERATION = '8fe04fa8-51eb-4b60-8051-a172aa1d53e7';
 const SOCKET = '4fe04fa8-51eb-4b60-8051-a172aa1d53e7';
 const path = validator(object({ path: string() }));
+
+const ready = () => Response.json({ workspace_generation: GENERATION, ready: true });
+const commandResponse = (answer: () => Response) => {
+    upstream.handle = (req) => (new URL(req.url).pathname.endsWith('/check') ? ready() : answer());
+};
 
 /** Ошибка, с которой отклонён вызов. */
 const caught = (p: Promise<unknown>): Promise<unknown> =>
@@ -44,7 +50,16 @@ test('команда уходит в конверте протокола и во
     let sent: unknown;
     let headers = new Headers();
     let url = '';
+    const checked: string[] = [];
     upstream.handle = async (req) => {
+        const requestPath = new URL(req.url).pathname;
+        if (requestPath.endsWith('/check')) {
+            checked.push(requestPath);
+            expect(req.method).toBe('GET');
+            expect(req.headers.get('Authorization')).toBe('Bearer access-token');
+            return ready();
+        }
+        expect(checked).toEqual([`/api/v1/runtime-sessions/${ID}/workspace/check`]);
         sent = await req.json();
         headers = req.headers;
         url = new URL(req.url).pathname;
@@ -59,7 +74,7 @@ test('команда уходит в конверте протокола и во
         protocol_version: 1,
         request_id: expect.any(String),
         session_id: ID,
-        workspace_generation: ID,
+        workspace_generation: GENERATION,
         type: 'list',
         path: 'data',
     });
@@ -69,27 +84,38 @@ test('команда уходит в конверте протокола и во
 });
 
 test('ошибка внутри ответа 200 — отказ операции', async () => {
-    upstream.handle = () => Response.json({ type: 'response', error: { code: 'conflict' } });
+    commandResponse(() => Response.json({ type: 'response', error: { code: 'conflict' } }));
     const e = await caught(filesCommand(await session(), ID, SOCKET, { type: 'list' }, path));
     expect(toApiError(e)).toMatchObject({ status: 409, appCode: 'conflict' });
 });
 
 test('workspace_closed внутри ответа 200 — то же, что 410', async () => {
-    upstream.handle = () =>
-        Response.json({ type: 'response', error: { code: 'workspace_closed' } });
+    commandResponse(() => Response.json({ type: 'response', error: { code: 'workspace_closed' } }));
     const e = await caught(filesCommand(await session(), ID, SOCKET, { type: 'list' }, path));
     expect(toApiError(e)).toMatchObject({ status: 410, appCode: 'workspace_closed' });
 });
 
 test('runtime_not_ready внутри ответа 200 — повторяемый сбой, как 503', async () => {
-    upstream.handle = () =>
-        Response.json({ type: 'response', error: { code: 'runtime_not_ready' } });
+    commandResponse(() =>
+        Response.json({ type: 'response', error: { code: 'runtime_not_ready' } }),
+    );
     const e = await caught(filesCommand(await session(), ID, SOCKET, { type: 'list' }, path));
     expect(toApiError(e)).toMatchObject({ status: 502, appCode: 'runtime_not_ready' });
 });
 
+test('до готовности окружения команда в Go не отправляется', async () => {
+    const methods: string[] = [];
+    upstream.handle = (req) => {
+        methods.push(req.method);
+        return Response.json({ workspace_generation: GENERATION, ready: false });
+    };
+    const error = await caught(filesCommand(await session(), ID, SOCKET, { type: 'list' }, path));
+    expect(toApiError(error)).toMatchObject({ status: 502, appCode: 'runtime_not_ready' });
+    expect(methods).toEqual(['GET']);
+});
+
 test('result не по контракту — unexpected', async () => {
-    upstream.handle = () => Response.json({ type: 'response', result: { path: 1 } });
+    commandResponse(() => Response.json({ type: 'response', result: { path: 1 } }));
     const e = await caught(filesCommand(await session(), ID, SOCKET, { type: 'list' }, path));
     expect(e).toBeInstanceOf(GoError);
     expect(e).toMatchObject({ kind: 'unexpected' });

@@ -262,7 +262,7 @@ function FileTree({ tree, directory }: { tree: TreeProps; directory: string }) {
                     const expanded = paths.includes(entry.path);
                     const child = catalog.pages.get(entry.path);
                     const detail =
-                        entry.size_bytes !== null
+                        typeof entry.size_bytes === 'number'
                             ? formatFileSize(entry.size_bytes)
                             : child && !child.next_cursor
                               ? child.items.length

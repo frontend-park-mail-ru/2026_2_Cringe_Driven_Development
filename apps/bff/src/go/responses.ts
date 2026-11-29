@@ -274,7 +274,7 @@ const workspaceEntry = object({
     name: string(),
     path: string(),
     type: oneOf(['directory', 'file', 'symlink', 'unsupported']),
-    size_bytes: nullable(int({ min: 0 })),
+    size_bytes: optional(nullable(int({ min: 0 }))),
     modified_at: string(),
     version: string({ min: 1 }),
     actions: array(oneOf(['list', 'download', 'rename', 'delete'])),
@@ -317,6 +317,11 @@ const workspaceEvents = object({
     ),
     seq: int({ min: 0 }),
 });
+
+/** Готовность рабочей директории и поколение, которое нужно передать в команду. */
+export const workspaceCheckResponse = validator(
+    object({ workspace_generation: uuid, ready: boolean }),
+);
 
 /** Страница каталога окружения. */
 export const workspaceDirectoryResponse: Validator<WorkspaceDirectory> = validator(

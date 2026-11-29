@@ -55,6 +55,9 @@ beforeEach(() => {
     calls = [];
     answer = () => Response.json({});
     upstream.handle = async (req) => {
+        if (new URL(req.url).pathname.endsWith('/workspace/check')) {
+            return Response.json({ workspace_generation: ID, ready: true });
+        }
         calls.push({
             method: req.method,
             url: new URL(req.url),
@@ -142,6 +145,28 @@ test('список: страница 500, размер больше 2 ГиБ и 
     expect(sent()).toMatchObject({ type: 'list', path: '', limit: 500, session_id: ID });
     expect(sent()).not.toHaveProperty('cursor');
     expect(calls[0]!.headers.get('X-Workspace-Socket')).toBe(SOCKET);
+});
+
+test('список принимает записи с отсутствующим и null size_bytes', async () => {
+    const { size_bytes: _size, ...withoutSize } = entry;
+    const folder = {
+        ...withoutSize,
+        name: 'data',
+        path: 'data',
+        type: 'directory',
+        actions: ['list'],
+    };
+    const symlink = {
+        ...withoutSize,
+        name: 'link',
+        path: 'link',
+        type: 'symlink',
+        size_bytes: null,
+    };
+    answer = ok({ path: '', items: [folder, symlink], next_cursor: null, seq: 7, quota });
+    const res = await json('list', { sessionId: ID, socketId: SOCKET, path: '' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ items: [folder, symlink] });
 });
 
 test('подписка и отписка', async () => {
