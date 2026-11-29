@@ -65,7 +65,16 @@ afterEach(() => {
     rmSync(temp, { recursive: true, force: true });
 });
 
-function stubGitHub(failures: number, workflowId = 12, hasAncestor = true, compareFails = false) {
+function stubGitHub(
+    failures: number,
+    {
+        workflowId = 12,
+        hasAncestor = true,
+        compareFails = false,
+        badManifest = false,
+        badCommit = false,
+    } = {},
+) {
     const files = {
         'frontend-dist.tar.gz': 'dist',
         'bff-image.tar.gz': 'image',
@@ -78,6 +87,7 @@ function stubGitHub(failures: number, workflowId = 12, hasAncestor = true, compa
             ci_run_attempt: 1,
             publication_run: run,
             notification: { base_sha: null, report_url: null, run_attempt: 1 },
+            ...(badManifest ? { [testToken]: true } : {}),
         }),
     };
     const sums = renderSums(
@@ -137,7 +147,10 @@ function stubGitHub(failures: number, workflowId = 12, hasAncestor = true, compa
                       status: 403,
                       headers: { 'x-github-request-id': lastRequestId },
                   })
-                : Response.json({ total_commits: 1, commits: [{ sha }] });
+                : Response.json({
+                      total_commits: 1,
+                      commits: [{ sha: badCommit ? testToken : sha }],
+                  });
         if (path === `/commits/${sha}/pulls`) return Response.json([]);
         throw new Error('Неожиданный запрос');
     }) as typeof fetch;
@@ -196,7 +209,7 @@ test('последний отказ передаётся через файл в 
 });
 
 test('показывает нарушенное условие workflow ID в исходном и следующем шагах', async () => {
-    stubGitHub(0, 17);
+    stubGitHub(0, { workflowId: 17 });
     await reportRelease('publish', sha, temp);
     expect(summary()).toContain('Недоверенный workflow ID run 1');
     expect(board()).toContain('Недоверенный workflow ID run 1');
@@ -233,14 +246,14 @@ test('локальная ошибка записи Summary сохраняет п
 });
 
 test('отличает отсутствие опубликованного предка от ошибки сравнения', async () => {
-    stubGitHub(0, 12, false);
+    stubGitHub(0, { hasAncestor: false });
     await reportRelease('publish', sha, temp);
     expect(localReport().diagnostic).toBeUndefined();
     expect(summary()).toContain('База выпуска отсутствует');
     expect(summary()).not.toContain('decision=stop');
 
     rmSync(join(temp, 'summary'));
-    const calls = stubGitHub(0, 12, true, true);
+    const calls = stubGitHub(0, { compareFails: true });
     await reportRelease('publish', sha, temp);
     expect(localReport().report).toMatchObject({ complete: false, baseSha: ancestorSha });
     expect(calls.filter((path) => path.startsWith('/compare/'))).toHaveLength(1);
@@ -309,4 +322,25 @@ test('register продолжает проверку выпуска с непо�
     expect(output).not.toContain(lastRequestId);
     expect(output).not.toContain('уже опубликован');
     expect(output).not.toContain(testToken);
+});
+
+test('передаёт ошибку набора полей release.json без имени лишнего поля', async () => {
+    stubGitHub(0, { badManifest: true });
+    await reportRelease('publish', sha, temp);
+    for (const diagnostic of [summary(), board()]) {
+        expect(diagnostic).toContain('release.json: ожидаются ровно поля');
+        expect(diagnostic).toContain(ancestorSha);
+        expect(diagnostic).not.toContain(testToken);
+    }
+});
+
+test('передаёт ошибку SHA коммита Git compare без исходного значения', async () => {
+    const calls = stubGitHub(0, { badCommit: true });
+    await reportRelease('publish', sha, temp);
+    expect(calls.filter((path) => path.startsWith('/compare/'))).toHaveLength(1);
+    expect(calls).not.toContain(`/commits/${testToken}/pulls`);
+    for (const diagnostic of [summary(), board()]) {
+        expect(diagnostic).toContain('Некорректный SHA коммита в диапазоне отчёта');
+        expect(diagnostic).not.toContain(testToken);
+    }
 });

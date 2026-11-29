@@ -111,9 +111,44 @@ function object(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function exactKeys(value: Record<string, unknown>, keys: string[], what: string): void {
-    if (Object.keys(value).toSorted().join() !== keys.toSorted().join())
-        throw new ReleaseVerificationError(`${what}: ожидаются ровно поля ${keys.join(', ')}`);
+const manifestShape = {
+    root: {
+        label: 'release.json',
+        keys: [
+            'sha',
+            'image_ref',
+            'image_id',
+            'assets',
+            'ci_run',
+            'ci_run_attempt',
+            'publication_run',
+            'notification',
+        ],
+    },
+    notification: {
+        label: 'release.json notification',
+        keys: ['base_sha', 'report_url', 'run_attempt'],
+    },
+};
+
+function manifestKeysError({ label, keys }: (typeof manifestShape)[keyof typeof manifestShape]) {
+    return `${label}: ожидаются ровно поля ${keys.join(', ')}`;
+}
+
+/** Проверяет, что сообщение содержит только ожидаемый набор полей manifest. */
+export function isManifestKeysError(message: string): boolean {
+    return Object.values(manifestShape).some((shape) => manifestKeysError(shape) === message);
+}
+
+function exactKeys(
+    value: Record<string, unknown>,
+    shape: (typeof manifestShape)[keyof typeof manifestShape],
+): void {
+    if (
+        Object.keys(value).length !== shape.keys.length ||
+        !shape.keys.every((key) => Object.hasOwn(value, key))
+    )
+        throw new ReleaseVerificationError(manifestKeysError(shape));
 }
 
 const positive = (value: unknown): boolean =>
@@ -131,20 +166,7 @@ const fail = (field: string) =>
  */
 export function checkManifest(value: unknown, sha: string): ReleaseManifest {
     if (!object(value)) throw new ReleaseVerificationError('release.json: ожидается объект');
-    exactKeys(
-        value,
-        [
-            'sha',
-            'image_ref',
-            'image_id',
-            'assets',
-            'ci_run',
-            'ci_run_attempt',
-            'publication_run',
-            'notification',
-        ],
-        'release.json',
-    );
+    exactKeys(value, manifestShape.root);
     if (value.sha !== sha) throw fail('sha');
     if (typeof value.image_ref !== 'string') throw fail('image_ref');
     try {
@@ -168,7 +190,7 @@ export function checkManifest(value: unknown, sha: string): ReleaseManifest {
     }
     const notification = value.notification;
     if (!object(notification)) throw fail('notification');
-    exactKeys(notification, ['base_sha', 'report_url', 'run_attempt'], 'release.json notification');
+    exactKeys(notification, manifestShape.notification);
     if (
         notification.base_sha !== null &&
         !(typeof notification.base_sha === 'string' && isSha(notification.base_sha))

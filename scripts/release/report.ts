@@ -2,7 +2,14 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { linkedIssues, type LinkedIssue } from './catalog.ts';
 import { checkSha, isSha, need, output, ReleaseError } from './env.ts';
 import { api, runUrl } from './github.ts';
-import { findRelease, listReleases, tagOf, verifyRelease, type GitHubRelease } from './releases.ts';
+import {
+    findRelease,
+    isManifestKeysError,
+    listReleases,
+    tagOf,
+    verifyRelease,
+    type GitHubRelease,
+} from './releases.ts';
 
 /** Состав конкретного диапазона, независимо от Telegram и доски. */
 export interface ChangeReport {
@@ -54,8 +61,6 @@ const gitHubFailure = new RegExp(
 );
 const verificationFailures = [
     /^release\.json: (?:ожидается объект|некорректный JSON|некорректное поле (?:sha|image_ref|image_id|assets|ci_run|ci_run_attempt|publication_run|notification(?:\.(?:base_sha|report_url|run_attempt))?))$/,
-    /^release\.json: ожидаются ровно поля assets, ci_run, ci_run_attempt, image_id, image_ref, notification, publication_run, sha$/,
-    /^release\.json notification: ожидаются ровно поля base_sha, report_url, run_attempt$/,
     /^SHA256SUMS: (?:неверный формат, имя файла или повтор суммы|нужны суммы frontend-dist\.tar\.gz, bff-image\.tar\.gz, release\.json|сумма (?:frontend-dist\.tar\.gz|bff-image\.tar\.gz|release\.json) не совпадает с digest GitHub)$/,
     /^(?:Некорректный ID|нет загруженного|у|размер) (?:frontend-dist\.tar\.gz|bff-image\.tar\.gz|release\.json|SHA256SUMS)(?: нет digest GitHub| вне \(0, 2 GiB\))?$/,
     /^(?:release\.json|SHA256SUMS) больше [0-9]{1,9} байт$/,
@@ -70,6 +75,7 @@ const verificationFailures = [
 ];
 const unknownFailure = 'Не удалось подготовить состав изменений';
 const summaryFailure = 'Не удалось записать Summary';
+const invalidCompareSha = 'Некорректный SHA коммита в диапазоне отчёта';
 
 function validDetail(value: unknown): value is string {
     return (
@@ -78,6 +84,8 @@ function validDetail(value: unknown): value is string {
         !/[\r\n]/.test(value) &&
         (value === unknownFailure ||
             value === summaryFailure ||
+            value === invalidCompareSha ||
+            isManifestKeysError(value) ||
             (gitHubFailure.test(value) &&
                 (value.match(/ requestId=([^ ]+)/)?.[1]?.length ?? 0) <= 80) ||
             verificationFailures.some((rule) => rule.test(value)))
@@ -191,7 +199,7 @@ export async function readChangeReport(
     if (baseSha === headSha) return { ...report, complete: true };
     const commits = new Set<string>();
     for (let page = 1; ; page++) {
-        const batch = await api<{ total_commits: number; commits: { sha: string }[] }>(
+        const batch = await api<{ total_commits: number; commits: unknown[] }>(
             `/compare/${baseSha}...${headSha}?per_page=100&page=${page}`,
         );
         if (
@@ -201,7 +209,10 @@ export async function readChangeReport(
         )
             throw new ReleaseError('Некорректный диапазон отчёта');
         const previous = commits.size;
-        for (const commit of batch.commits) commits.add(checkSha(commit.sha));
+        for (const commit of batch.commits) {
+            if (!object(commit) || !validSha(commit.sha)) throw new ReleaseError(invalidCompareSha);
+            commits.add(commit.sha);
+        }
         if (commits.size === batch.total_commits) break;
         if (commits.size <= previous || commits.size > batch.total_commits)
             throw new ReleaseError('Неполный диапазон отчёта');
