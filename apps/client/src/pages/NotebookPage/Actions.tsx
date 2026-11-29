@@ -16,6 +16,8 @@ import styles from './Actions.module.css';
 interface NotebookMenuProps {
     /** «Завершить окружение»: доступна, недоступна или идёт завершение */
     terminate: 'enabled' | 'disabled' | 'stopping';
+    /** На узком экране «Поделиться» и «Файлы» находятся в меню. */
+    onShare?: () => void;
     onFiles?: () => void;
     onRename: () => void;
     onTerminate: () => void;
@@ -33,11 +35,12 @@ type Item = {
 };
 
 /**
- * `⋯` «Действия с блокнотом» в шапке: переименовать, завершить окружение, удалить. Стрелки
+ * `⋯` «Действия с блокнотом» в шапке: поделиться, открыть файлы (узкий экран), переименовать, завершить окружение, удалить. Стрелки
  * переводят фокус по пунктам, Escape закрывает меню и возвращает фокус на кнопку.
  */
 export function NotebookMenu({
     terminate,
+    onShare,
     onFiles,
     onRename,
     onTerminate,
@@ -46,6 +49,9 @@ export function NotebookMenu({
     const [open, setOpen] = useState(false);
     const ref = useRef<HTMLDivElement>(null);
     const items: Item[] = [
+        ...(onShare
+            ? [{ key: 'share', icon: 'share' as const, label: 'Поделиться', onSelect: onShare }]
+            : []),
         ...(onFiles
             ? [
                   {
@@ -139,6 +145,10 @@ export function NotebookMenu({
                     onKeyDown={handleKey}
                 >
                     {items.flatMap((item) => [
+                        // «Поделиться» отделено от действий над блокнотом, как в макете
+                        item.key === 'rename' && onShare && (
+                            <hr key="share-separator" className={styles.separator} />
+                        ),
                         item.key === 'terminate' && (
                             <hr key="separator" className={styles.separator} />
                         ),

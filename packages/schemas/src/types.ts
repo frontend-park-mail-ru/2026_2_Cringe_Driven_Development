@@ -92,8 +92,15 @@ export interface Error {
         | 'two_factor_required'
         | 'invalid_totp'
         | 'invalid_current_password'
-        | 'rate_limited';
+        | 'rate_limited'
+        | 'onlineconf_unavailable'
+        | 'unknown_login'
+        | 'dependency_unavailable'
+        | 'deadline_exceeded'
+        | 'conflict'
+        | 'runtime_not_ready';
     message: string;
+    request_id?: string;
 }
 
 /** Ошибка операций профиля. */
@@ -125,7 +132,40 @@ export interface NotebookAccess {
     is_owner: boolean;
     can_edit: boolean;
     can_manage_sharing: boolean;
+    /** Писать комментарии, править и удалять свои; чужие удаляет только владелец */
+    can_comment: boolean;
     can_clone: boolean;
+}
+
+/** Роль адресного читателя: `viewer` читает, `commenter` ещё и комментирует. */
+export type ShareRole = 'viewer' | 'commenter';
+
+/** Пользователь с доступом к блокноту. */
+export interface NotebookReader {
+    login: string;
+    role: ShareRole;
+}
+
+/** Персональный доступ к блокноту: `GET` и `PATCH /notebooks/{id}/sharing`. */
+export interface NotebookReaders {
+    readers: NotebookReader[];
+}
+
+/** Публичная ссылка блокнота; `link_token` `null` — ссылки нет. */
+export interface PublicLink {
+    link_token: string | null;
+}
+
+/** Настройки доступа для диалога: BFF собирает их из читателей и ссылки. */
+export interface NotebookSharing extends PublicLink {
+    /** `null` — список прочитать не удалось, ссылкой при этом можно управлять */
+    readers: NotebookReader[] | null;
+}
+
+/** Изменение доступа одного пользователя; `role` `null` — забрать доступ. */
+export interface NotebookReaderInput {
+    login: string;
+    role: ShareRole | null;
 }
 
 /** Блокнот. */
@@ -567,21 +607,12 @@ export type IdentityPaths = {
     };
 };
 
-type WorkspaceNotebook = Notebook & {
-    access: {
-        is_owner: boolean;
-        can_edit: boolean;
-        can_manage_sharing: boolean;
-        can_clone: boolean;
-    };
-};
-
 /** Карта операций Workspace. */
 export type WorkspacePaths = {
     '/notebooks/{id}/clone': {
         POST: {
             params: { path: Id };
-            responses: { 201: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 201: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
     };
     '/notebooks': {
@@ -591,18 +622,18 @@ export type WorkspacePaths = {
         };
         POST: {
             body: Json<CreateNotebookRequest>;
-            responses: { 201: WorkspaceNotebook } & Errors<400 | 401 | 403 | 500, Error>;
+            responses: { 201: Notebook } & Errors<400 | 401 | 403 | 500, Error>;
         };
     };
     '/notebooks/{id}': {
         GET: {
             params: { path: Id };
-            responses: { 200: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
         PATCH: {
             params: { path: Id };
             body: Json<{ name: string }>;
-            responses: { 200: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
         DELETE: {
             params: { path: Id };
@@ -618,6 +649,52 @@ export type WorkspacePaths = {
             responses: { 200: NotebookContent } & Errors<
                 400 | 401 | 403 | 404 | 500,
                 NotebookEditingError
+            >;
+        };
+    };
+    '/notebooks/{id}/sharing': {
+        GET: {
+            params: { path: Id };
+            responses: { 200: NotebookReaders } & Errors<
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
+            >;
+        };
+        PATCH: {
+            params: { path: Id };
+            body: Json<NotebookReaderInput>;
+            responses: { 204: undefined } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
+        };
+    };
+    '/notebooks/{id}/public-link': {
+        GET: {
+            params: { path: Id };
+            responses: { 200: PublicLink } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
+        };
+        PUT: {
+            params: { path: Id };
+            responses: { 200: { link_token: string } } & Errors<
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
+            >;
+        };
+        DELETE: {
+            params: { path: Id };
+            responses: { 204: undefined } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
+        };
+    };
+    '/shared/{token}': {
+        GET: {
+            params: { path: { token: string } };
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
+        };
+    };
+    '/shared/{token}/content': {
+        GET: {
+            params: { path: { token: string } };
+            responses: { 200: NotebookContent } & Errors<
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
             >;
         };
     };
@@ -754,11 +831,26 @@ export type WorkspacePaths = {
 /** Scope ключа OnlineConf. */
 export type OnlineConfScope = 'frontend' | 'bff' | 'identity' | 'workspace';
 
+/** Решения флагов и значения JSON для текущего пользователя, по полному имени ключа. */
+export type OnlineConfValues = {
+    flags: Record<string, boolean>;
+    configs: Record<string, unknown>;
+};
+
 /**
  * Публичные настройки продукта для пользователя сессии (`ProductSettings`, backend#158): лимит
  * ячеек и решение флага «Запустить всё»; оба поля обязательны.
  */
-export type OnlineConfMe = { notebook_max_cells: number; notebook_run_all: boolean };
+export type OnlineConfNotebookSettings = { notebook_max_cells: number; notebook_run_all: boolean };
+
+/** Настройки из BFF для браузера: клиентские ключи и вычисленные ограничения блокнота. */
+export type OnlineConfMe = OnlineConfValues & OnlineConfNotebookSettings;
+
+/** Ответ OnlineConf для BFF: словари разделены по назначению, ограничения вычислены сервисом. */
+export type OnlineConfProductSettings = OnlineConfNotebookSettings & {
+    frontend?: OnlineConfValues;
+    bff?: OnlineConfValues;
+};
 
 /** Пользователь в карточке OnlineConf: ID и логин, подтверждённые Identity. */
 export interface OnlineConfUser {
@@ -903,5 +995,7 @@ export type OnlineConfPaths = {
             responses: { 200: OnlineConfUser } & OnlineConfErrors<400 | 404>;
         };
     };
-    '/api/v1/onlineconf/me': { GET: { responses: { 200: OnlineConfMe } & OnlineConfErrors } };
+    '/api/v1/onlineconf/me': {
+        GET: { responses: { 200: OnlineConfProductSettings } & OnlineConfErrors };
+    };
 };

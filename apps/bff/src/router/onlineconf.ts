@@ -9,6 +9,7 @@ import {
 } from '@cdd/schemas/validate';
 
 import { route } from '../http.ts';
+import { readFrontendOnlineConf } from '../settings.ts';
 
 /**
  * Админка OnlineConf от имени пользователя сессии: роль проверяет OnlineConf по Identity, поэтому
@@ -74,13 +75,13 @@ export const onlineconf = [
         handle: ({ go }, input) => go.resolveOnlineConfUser(input),
     }),
     /**
-     * Публичные настройки продукта без админской роли: решение флага считает OnlineConf для
-     * пользователя сессии; просроченный снимок (`503`) — `502`, а не прежнее значение.
+     * Клиентские настройки для пользователя сессии. Сбой OnlineConf — `502`.
      */
     route({
         method: 'GET',
         path: '/api/onlineconf/me',
         access: 'authed',
-        handle: ({ go }) => go.getOnlineConfMe(),
+        noStore: true,
+        handle: ({ go }) => readFrontendOnlineConf(go),
     }),
 ] as const;

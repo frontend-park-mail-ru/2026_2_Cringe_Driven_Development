@@ -1,4 +1,15 @@
 import type { ApiError } from './errors.ts';
+import { decodeSegment } from './pages.ts';
+
+/**
+ * Путь для лога: токен публичной ссылки даёт доступ к блокноту и в лог не попадает. Сегмент
+ * сравнивается так же, как при сопоставлении страницы: с декодированием и без учёта регистра.
+ * @param pathname путь запроса
+ */
+export function safePath(pathname: string): string {
+    const [first, ...rest] = pathname.split('/').filter(Boolean);
+    return rest.length > 0 && decodeSegment(first!).toLowerCase() === 'p' ? '/p/:token' : pathname;
+}
 
 /** Управление простоем HTTP-запроса. */
 export type Server = { timeout(req: Request, seconds: number): void };
@@ -15,7 +26,7 @@ export function logged(
 ): (req: Request, server: Server) => Promise<Response> {
     return async (req, server) => {
         const start = performance.now();
-        const path = new URL(req.url).pathname;
+        const path = safePath(new URL(req.url).pathname);
         let res: Response;
         try {
             res = await handler(req, server);
@@ -58,7 +69,7 @@ export function logApiError(req: Request, error: ApiError): void {
         JSON.stringify({
             time: new Date().toISOString(),
             method: req.method,
-            path: new URL(req.url).pathname,
+            path: safePath(new URL(req.url).pathname),
             code: error.code,
             appCode: error.appCode,
             stack: error.status === 500 ? (cause?.stack ?? error.stack) : undefined,

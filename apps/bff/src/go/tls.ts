@@ -30,6 +30,8 @@ export function loadGoTls(
     if (url.username || url.password || url.search || url.hash) {
         throw new Error(`Неверная конфигурация: ${variable}`);
     }
+    // мок Workspace на loopback: общие TLS-файлы при этом заданы для настоящих Identity и OnlineConf
+    if (!production && url.protocol === 'http:' && url.hostname === '127.0.0.1') return undefined;
     if (url.protocol !== 'https:') {
         if (
             production ||

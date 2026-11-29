@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from '@cdd-team/react';
 import { readOnlineConf } from '@api/onlineconf';
 import { useNotebookStore } from '@stores/notebook';
 import { useRuntimeStore } from '@stores/runtime';
+import { useSessionStore } from '@stores/session';
 import type { Settings } from './status';
 
 /** Отказы, после которых настройки на экране могли устареть. */
@@ -16,28 +17,27 @@ const STALE = new Set<string | null>([
  * Настройки OnlineConf открытого блокнота. Читаются при каждом его открытии и один раз после
  * отказа сервера по лимиту, флагу или из-за недоступных настроек. Ответ на прежнее чтение не
  * применяется.
- * @param notebookId открытый блокнот
+ * @param notebookId открытый для правки блокнот; без него настройки не читаются
  */
-export function useSettings(notebookId: number): Settings {
-    const [state, setState] = useState<{ id: number; value: Settings }>({
-        id: notebookId,
-        value: 'loading',
-    });
+export function useSettings(notebookId: number | undefined): Settings {
+    const user = useSessionStore((state) => state.user);
+    const [state, setState] = useState<{
+        id: number | undefined;
+        user: typeof user;
+        value: Settings;
+    } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const reload = useCallback(() => setAttempt((current) => current + 1), []);
 
     useEffect(() => {
+        if (notebookId === undefined || !user) return;
         const controller = new AbortController();
-        // при повторном чтении того же блокнота прежнее значение держится до ответа
-        setState((current) =>
-            current.id === notebookId ? current : { id: notebookId, value: 'loading' },
-        );
         const apply = (value: Settings) => {
-            if (!controller.signal.aborted) setState({ id: notebookId, value });
+            if (!controller.signal.aborted) setState({ id: notebookId, user, value });
         };
         readOnlineConf(controller.signal).then(apply, () => apply('unavailable'));
         return () => controller.abort();
-    }, [notebookId, attempt]);
+    }, [notebookId, user, attempt]);
 
     // подписка, а не эффект по error: оставшаяся в сторе прежняя ошибка не читает настройки снова
     useEffect(() => {
@@ -51,5 +51,5 @@ export function useSettings(notebookId: number): Settings {
         return () => stops.forEach((stop) => stop());
     }, [reload]);
 
-    return state.id === notebookId ? state.value : 'loading';
+    return state && state.id === notebookId && state.user === user ? state.value : 'loading';
 }

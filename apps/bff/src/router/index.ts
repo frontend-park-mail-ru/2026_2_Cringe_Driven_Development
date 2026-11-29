@@ -6,6 +6,7 @@ import { files } from './files.ts';
 import { notebooks } from './notebooks.ts';
 import { onlineconf } from './onlineconf.ts';
 import { runtime } from './runtime.ts';
+import { sharing } from './sharing.ts';
 import { twoFactor } from './twoFactor.ts';
 import { users } from './users.ts';
 
@@ -17,6 +18,7 @@ export const routes = [
     ...notebooks,
     ...cells,
     ...comments,
+    ...sharing,
     ...runtime,
     ...files,
     ...onlineconf,

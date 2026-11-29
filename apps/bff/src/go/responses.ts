@@ -14,16 +14,20 @@ import {
     optional,
     onlineConfCard,
     onlineConfEvaluation,
+    onlineConfFlags,
     onlineConfList,
     onlineConfUser,
     record,
     recordOf,
+    LOGIN,
+    SHARE_TOKEN,
     string,
     url,
     uuid,
     validator,
     type Validator,
 } from '@cdd/schemas/validate';
+import type { NotebookReaders, PublicLink } from '@cdd/schemas/types';
 
 import type {
     AuthResponse,
@@ -37,7 +41,7 @@ import type {
     OnlineConfCard,
     OnlineConfEvaluation,
     OnlineConfList,
-    OnlineConfMe,
+    OnlineConfProductSettings,
     OnlineConfUser,
     RuntimeBatchExecution,
     RuntimeEventsResponse,
@@ -157,10 +161,33 @@ export const notebookResponse: Validator<Notebook> = validator(
             is_owner: boolean,
             can_edit: boolean,
             can_manage_sharing: boolean,
+            can_comment: boolean,
             can_clone: boolean,
         }),
         cell_comments_count: recordOf(int({ min: 1 })),
     }),
+);
+
+/** Читатели блокнота с ролями. */
+export const readersResponse: Validator<NotebookReaders> = validator(
+    object({
+        readers: array(
+            object({
+                login: string(LOGIN),
+                role: oneOf(['viewer', 'commenter']),
+            }),
+        ),
+    }),
+);
+
+/** Публичная ссылка блокнота или её отсутствие. */
+export const publicLinkResponse: Validator<PublicLink> = validator(
+    object({ link_token: nullable(string(SHARE_TOKEN)) }),
+);
+
+/** Созданная ссылка: без токена успеха нет. */
+export const createdLinkResponse: Validator<{ link_token: string }> = validator(
+    object({ link_token: string(SHARE_TOKEN) }),
 );
 
 /** Содержимое блокнота: редакция и ячейки, у code-ячеек — сохранённые результаты. */
@@ -383,9 +410,16 @@ export const onlineConfCardResponse: Validator<OnlineConfCard> = validator(onlin
 export const onlineConfEvaluationResponse: Validator<OnlineConfEvaluation> =
     validator(onlineConfEvaluation);
 
-/** Публичные настройки продукта: оба поля обязательны, лишние отбрасываются. */
-export const onlineConfMeResponse: Validator<OnlineConfMe> = validator(
-    object({ notebook_max_cells: int({ min: 1, max: 1000 }), notebook_run_all: boolean }),
+const onlineConfValues = object({ flags: onlineConfFlags, configs: record });
+
+/** Представления для BFF и клиента и готовые ограничения блокнота. */
+export const onlineConfMeResponse: Validator<OnlineConfProductSettings> = validator(
+    object({
+        frontend: optional(onlineConfValues),
+        bff: optional(onlineConfValues),
+        notebook_max_cells: int({ min: 1, max: 1000 }),
+        notebook_run_all: boolean,
+    }),
 );
 
 /** Пользователь Identity по ID или логину. */

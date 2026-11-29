@@ -1,4 +1,4 @@
-import type { OnlineConfMe } from '@cdd/schemas/types';
+import type { OnlineConfNotebookSettings } from '@cdd/schemas/types';
 import type { SaveStatusTone } from '@components/SaveStatus/SaveStatus';
 import type { SaveStatus } from '@stores/notebook';
 import {
@@ -123,7 +123,7 @@ export function bannerKind(runtime: Runtime): BannerKind | null {
 }
 
 /** Настройки OnlineConf открытого блокнота. */
-export type Settings = OnlineConfMe | 'loading' | 'unavailable';
+export type Settings = OnlineConfNotebookSettings | 'loading' | 'unavailable';
 
 /** Что настройки OnlineConf разрешают в редакторе. */
 export interface SettingsGate {

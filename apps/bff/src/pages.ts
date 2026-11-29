@@ -10,6 +10,7 @@ export const PAGES = {
     login: 'login',
     register: 'register',
     notebook: 'notebooks/$notebookId',
+    shared: 'p/$token',
     profile: 'profile',
     uiKit: 'ui-kit',
     embedPreview: 'embed/preview',
@@ -51,6 +52,24 @@ export function matchesPage(page: string, pathname: string): boolean {
 export function pageOf(pathname: string): Page | undefined {
     return (Object.keys(PAGES) as Page[]).find((page) => matchesPage(PAGES[page], pathname));
 }
+
+/**
+ * Адрес публичной ссылки, на который можно вернуть после входа: только целиком `/p/<токен>`,
+ * поэтому увести на чужой сайт через `?next=` нельзя. Формат токена — из контракта Go.
+ * @param value путь из адреса или параметр `next`
+ */
+export const sharedPath = (value: unknown): string | undefined =>
+    typeof value === 'string' && /^\/p\/[A-Za-z0-9_-]{22,64}$/.test(value) ? value : undefined;
+
+/**
+ * Куда вернуться после входа с распознанной страницы публичной ссылки: канонический
+ * `/p/<токен>` без завершающего слэша и с проверенным токеном.
+ * @param pathname адрес открытой страницы
+ */
+export const shareReturnPath = (pathname: string): string | undefined =>
+    pageOf(pathname) === 'shared'
+        ? sharedPath(`/p/${decodeSegment(segments(pathname)[1] ?? '')}`)
+        : undefined;
 
 /** Адрес админки OnlineConf — отдельной SPA, её роутер работает с `basepath` `/onlineconf`. */
 export const isAdminPage = (pathname: string): boolean =>
