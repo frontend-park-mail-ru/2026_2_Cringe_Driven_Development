@@ -1,5 +1,6 @@
 /**
- * Типы контракта Go: редактируемый исходник по закреплённой копии spec/openapi.json, не
+ * Типы контракта Go: редактируемый исходник по закреплённой копии spec/identity, spec/workspace и
+ * spec/onlineconf, не
  * генерация. Описаны только операции, которые вызывает приложение. Компилятор проверяет вызовы
  * относительно этих типов, но не доказывает их соответствие спеке: риск расхождения принят
  * (frontend#253). Ограничения min/max/pattern/format проверяются в рантайме, не здесь.
@@ -431,8 +432,8 @@ type IfMatch = { 'If-Match': string };
 type RuntimeErrors = Errors<400 | 401 | 403 | 404 | 500, Error> & { 503: RuntimeError };
 type RuntimeConflictErrors = RuntimeErrors & { 409: RuntimeError };
 
-/** Карта операций Go, которые вызывает BFF: путь - метод - операция. */
-export type GoPaths = {
+/** Карта операций Identity. */
+export type IdentityPaths = {
     '/users/me': {
         GET: { responses: { 200: User } & Errors<401 | 403 | 500, UserProfileError> };
         PATCH: {
@@ -496,6 +497,25 @@ export type GoPaths = {
             responses: { 200: undefined } & Errors<400 | 401 | 403 | 429 | 500, Error>;
         };
     };
+};
+
+type WorkspaceNotebook = Notebook & {
+    access: {
+        is_owner: boolean;
+        can_edit: boolean;
+        can_manage_sharing: boolean;
+        can_clone: boolean;
+    };
+};
+
+/** Карта операций Workspace. */
+export type WorkspacePaths = {
+    '/notebooks/{id}/clone': {
+        POST: {
+            params: { path: Id };
+            responses: { 201: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+        };
+    };
     '/notebooks': {
         GET: {
             params: { query?: ListNotebooksParams };
@@ -503,18 +523,18 @@ export type GoPaths = {
         };
         POST: {
             body: Json<CreateNotebookRequest>;
-            responses: { 201: Notebook } & Errors<400 | 401 | 403 | 500, Error>;
+            responses: { 201: WorkspaceNotebook } & Errors<400 | 401 | 403 | 500, Error>;
         };
     };
     '/notebooks/{id}': {
         GET: {
             params: { path: Id };
-            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
         PATCH: {
             params: { path: Id };
             body: Json<{ name: string }>;
-            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: WorkspaceNotebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
         };
         DELETE: {
             params: { path: Id };
@@ -661,4 +681,159 @@ export type GoPaths = {
             responses: { 200: { interrupt_requested: true } } & RuntimeConflictErrors;
         };
     };
+};
+
+/** Scope ключа OnlineConf. */
+export type OnlineConfScope = 'frontend' | 'bff' | 'identity' | 'workspace';
+
+/**
+ * Публичные настройки продукта для пользователя сессии (`ProductSettings`, backend#158): лимит
+ * ячеек и решение флага «Запустить всё»; оба поля обязательны.
+ */
+export type OnlineConfMe = { notebook_max_cells: number; notebook_run_all: boolean };
+
+/** Пользователь в карточке OnlineConf: ID и логин, подтверждённые Identity. */
+export interface OnlineConfUser {
+    id: number;
+    login: string;
+}
+
+/** Строка списка: полное имя начинается со scope и точки. */
+interface OnlineConfItemBase {
+    name: string;
+    scope: OnlineConfScope;
+    updated_at: string;
+}
+
+/** Конфиг в списке: произвольное JSON-значение, `false`, `0` и `null` — тоже значения. */
+export interface OnlineConfConfigItem extends OnlineConfItemBase {
+    type: 'config';
+    value: unknown;
+}
+
+/** Флаг в списке. */
+export interface OnlineConfFlagItem extends OnlineConfItemBase {
+    type: 'flag';
+    enabled: boolean;
+    rollout_percent: number;
+}
+
+/** Метаданные карточки. */
+interface OnlineConfCardMeta {
+    description: string;
+    created_at: string;
+    created_by: OnlineConfUser;
+    updated_by: OnlineConfUser;
+}
+
+/** Карточка ключа OnlineConf. */
+export type OnlineConfCard =
+    | (OnlineConfConfigItem & OnlineConfCardMeta & { format: 'json' })
+    | (OnlineConfFlagItem &
+          OnlineConfCardMeta & {
+              include_users: OnlineConfUser[];
+              exclude_users: OnlineConfUser[];
+              rollout_policy: OnlineConfRolloutPolicy;
+          });
+
+/**
+ * Регламент раскатки флага от сервера: ступени, ближайшая ступень выше сохранённой
+ * (null на 100% или у выключенного флага) и время UTC, с которого она доступна (null — сразу).
+ */
+export interface OnlineConfRolloutPolicy {
+    stages: number[];
+    next_percent: number | null;
+    next_allowed_at: string | null;
+}
+
+/** Сохранённое решение по флагу для пользователя и первое применимое правило. */
+export interface OnlineConfEvaluation {
+    enabled: boolean;
+    reason: 'disabled' | 'excluded' | 'included' | 'rollout';
+}
+
+/** Список ключей с общими счётчиками до фильтрации. */
+export interface OnlineConfList {
+    items: (OnlineConfConfigItem | OnlineConfFlagItem)[];
+    total_count: number;
+    scope_count: number;
+    scopes: OnlineConfScope[];
+}
+
+/** Создание ключа: конфиг получает `null`, флаг — выключен, 0% и пустые списки. */
+export type OnlineConfCreate = { name: string; scope: OnlineConfScope; description?: string } & (
+    | { type: 'config'; format: 'json' }
+    | { type: 'flag' }
+);
+
+/** Полная замена редактируемых полей; тип ключа не меняется. */
+export type OnlineConfUpdate =
+    | { description: string; value: unknown }
+    | {
+          description: string;
+          enabled: boolean;
+          rollout_percent: number;
+          include_user_ids: number[];
+          exclude_user_ids: number[];
+      };
+
+/** Ошибка OnlineConf. */
+export interface OnlineConfError {
+    code:
+        | 'validation_error'
+        | 'unauthorized'
+        | 'forbidden'
+        | 's2s_forbidden'
+        | 'not_found'
+        | 'key_name_taken'
+        | 'rollout_step_not_allowed'
+        | 'internal_error'
+        | 'onlineconf_unavailable'
+        | 'dependency_unavailable';
+    message: string;
+}
+
+type OnlineConfErrors<S extends number = never> = Errors<
+    401 | 403 | 500 | 503 | S,
+    OnlineConfError
+>;
+type KeyPath = { path: { name: string } };
+
+/** Карта операций OnlineConf: пути от корня сервиса (`ONLINECONF_API_URL` без `/api/v1`). */
+export type OnlineConfPaths = {
+    '/admin/access': { GET: { responses: { 204: undefined } & OnlineConfErrors } };
+    '/admin/keys': {
+        GET: {
+            params: {
+                query: { search?: string; scope?: OnlineConfScope; type?: 'config' | 'flag' };
+            };
+            responses: { 200: OnlineConfList } & OnlineConfErrors<400>;
+        };
+        POST: {
+            body: Json<OnlineConfCreate>;
+            responses: { 201: OnlineConfCard } & OnlineConfErrors<400 | 409>;
+        };
+    };
+    '/admin/keys/{name}': {
+        GET: { params: KeyPath; responses: { 200: OnlineConfCard } & OnlineConfErrors<404> };
+        PUT: {
+            params: KeyPath;
+            body: Json<OnlineConfUpdate>;
+            responses: { 200: OnlineConfCard } & OnlineConfErrors<400 | 404>;
+        };
+        DELETE: { params: KeyPath; responses: { 204: undefined } & OnlineConfErrors<404> };
+    };
+    '/admin/keys/{name}/evaluate': {
+        GET: {
+            params: { path: { name: string }; query: { user_id: number } };
+            responses: { 200: OnlineConfEvaluation } & OnlineConfErrors<400 | 404>;
+        };
+    };
+    '/admin/users/resolve': {
+        GET: {
+            params: { query: { id: number } | { login: string } };
+            responses: { 200: OnlineConfUser } & OnlineConfErrors<400 | 404>;
+        };
+    };
+    '/api/v1/onlineconf/me': { GET: { responses: { 200: OnlineConfMe } & OnlineConfErrors } };
 };
