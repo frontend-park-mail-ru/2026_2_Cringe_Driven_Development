@@ -1,4 +1,4 @@
-import { ReleaseError, checkSha, need } from './env.ts';
+import { ReleaseError, checkSha, isSha, need } from './env.ts';
 import { api, graphql } from './github.ts';
 
 /** Задача с закрывающими связями; актуальное состояние проверяет board. */
@@ -54,10 +54,12 @@ export async function readTrustedRun(id: number): Promise<TrustedRun> {
     const workflow = await api<{ id: number }>(`/actions/workflows/${entry[0]}`);
     if (run.workflow_id !== workflow.id)
         throw new ReleaseError(`Недоверенный workflow ID run ${id}`);
+    if (typeof run.head_sha !== 'string' || !isSha(run.head_sha))
+        throw new ReleaseError(`Некорректный SHA run ${id}`);
     return {
         id,
         kind: entry[2] as TrustedRun['kind'],
-        sha: checkSha(run.head_sha),
+        sha: run.head_sha,
         attempt: run.run_attempt,
         url: `${process.env.GITHUB_SERVER_URL || 'https://github.com'}/${need('GITHUB_REPOSITORY')}/actions/runs/${id}`,
     };
