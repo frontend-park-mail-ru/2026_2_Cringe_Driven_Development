@@ -138,6 +138,7 @@ export const notebookListResponse: Validator<NotebookListPage> = validator(
                 cells_count: int(),
                 preview_code: string(),
                 has_active_session: boolean,
+                comments_count: int({ min: 0 }),
             }),
         ),
         next_cursor: nullable(string()),
@@ -161,6 +162,7 @@ export const notebookResponse: Validator<Notebook> = validator(
             can_comment: boolean,
             can_clone: boolean,
         }),
+        comments_count: int({ min: 0 }),
         cell_comments_count: recordOf(int({ min: 1 })),
     }),
 );

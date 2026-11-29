@@ -30,6 +30,7 @@ const META = {
         can_comment: false,
         can_clone: false,
     },
+    comments_count: 0,
     cell_comments_count: {},
 };
 const CONTENT = { hash: 'a'.repeat(64), cells: [] };
