@@ -114,7 +114,8 @@ async function project(target: string): Promise<Project> {
     throw new ReleaseError('Project: нет поля Status');
 }
 
-async function issueState(id: string, projectId: string) {
+async function issueState(linked: LinkedIssue, projectId: string) {
+    const { id, number } = linked;
     let cursor: string | null = null;
     let issue: Issue;
     const events: Event[] = [];
@@ -157,6 +158,7 @@ async function issueState(id: string, projectId: string) {
             `,
             { id, cursor },
             need('GITHUB_TOKEN'),
+            { issue: number },
         );
         issue = data.node;
         if (
@@ -220,6 +222,7 @@ async function issueState(id: string, projectId: string) {
             `,
             { id, cursor },
             need('ADD_TO_PROJECT_PAT'),
+            { issue: number },
         );
         const connection = data.node?.projectItems;
         if (
@@ -392,7 +395,7 @@ export async function updateReleaseBoard(
                 throw new ReleaseError('Номер issue не совпадает с ID отчёта');
             if (state.repo !== repo || (state.closed && state.reason !== 'COMPLETED'))
                 return 'ручное закрытие не completed';
-            const prs = await mergedIssuePullRequests(linked.id);
+            const prs = await mergedIssuePullRequests(linked.id, linked.number);
             const head = await main();
             let latest: (typeof prs)[number] | undefined;
             for (const pr of prs) {
@@ -451,11 +454,11 @@ export async function updateReleaseBoard(
             return latest;
         };
         for (let attempt = 0; attempt < 3; attempt++) {
-            let state = await issueState(linked.id, context.id);
+            let state = await issueState(linked, context.id);
             lastState = state;
             const eligibility = await eligible(state);
             if (typeof eligibility === 'string') return skip(eligibility, state);
-            const latest = await issueState(linked.id, context.id);
+            const latest = await issueState(linked, context.id);
             lastState = latest;
             if (JSON.stringify(latest) !== JSON.stringify(state)) continue;
             // Перечитываем связи и production непосредственно перед первой записью.
@@ -476,7 +479,7 @@ export async function updateReleaseBoard(
                 )
                     throw new ReleaseError('Нет подтверждения закрытия completed');
                 log('closed completed; проверка Status', state);
-                state = await issueState(linked.id, context.id);
+                state = await issueState(linked, context.id);
                 lastState = state;
                 if (!state.closed || state.reason !== 'COMPLETED')
                     throw new ReleaseError('Закрытие completed не подтверждено чтением');
@@ -526,6 +529,7 @@ export async function updateReleaseBoard(
                     reset,
                 },
                 need('ADD_TO_PROJECT_PAT'),
+                { issue: linked.number },
             );
             if (
                 written.updateProjectV2ItemFieldValue?.projectV2Item?.id !== state.card!.id ||
@@ -533,7 +537,7 @@ export async function updateReleaseBoard(
                     written.clearProjectV2ItemFieldValue?.projectV2Item?.id !== state.card!.id)
             )
                 throw new ReleaseError('Нет подтверждения записи Status');
-            const confirmed = await issueState(linked.id, context.id);
+            const confirmed = await issueState(linked, context.id);
             lastState = confirmed;
             if (
                 confirmed.card?.fieldValueByName?.name !== target ||

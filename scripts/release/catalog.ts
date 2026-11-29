@@ -114,6 +114,7 @@ export async function linkedIssues(number: number): Promise<LinkedIssue[]> {
             `,
             { owner, name, number, cursor },
             need('GITHUB_TOKEN'),
+            { pr: number },
         );
         const connection = data.repository?.pullRequest?.closingIssuesReferences;
         if (
@@ -149,6 +150,7 @@ export async function linkedIssues(number: number): Promise<LinkedIssue[]> {
 /** Все штатно связанные merged PR этой issue в default branch frontend, со всеми страницами. */
 export async function mergedIssuePullRequests(
     issueId: string,
+    issueNumber?: number,
 ): Promise<{ number: number; mergeSha: string; mergedAt: string }[]> {
     const repo = need('GITHUB_REPOSITORY');
     const result: { number: number; mergeSha: string; mergedAt: string }[] = [];
@@ -215,6 +217,7 @@ export async function mergedIssuePullRequests(
             `,
             { id: issueId, cursor },
             need('GITHUB_TOKEN'),
+            { issue: issueNumber },
         );
         if (
             data.node?.repository?.nameWithOwner !== repo ||
