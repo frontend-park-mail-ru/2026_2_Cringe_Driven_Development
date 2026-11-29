@@ -18,6 +18,7 @@ const USERS = [
     { id: 3, login: 'bob' },
 ];
 let limited = false;
+let searches = 0;
 
 const setup = () => {
     const mock = createMock({
@@ -27,6 +28,7 @@ const setup = () => {
             return user;
         },
         async find(_auth, login) {
+            searches += 1;
             if (limited) throw new MockError(429, 'rate_limited');
             return USERS.find((u) => u.login.toLowerCase() === login.toLowerCase());
         },
@@ -135,4 +137,27 @@ test('public link is independent of readers and dies when removed', async () => 
     const second = (await put([], true)).body.link_token;
     expect(second).not.toBe(first);
     expect((await call('bob', 'GET', `/shared/${first}/content`)).status).toBe(404);
+});
+
+test('known readers are not searched again', async () => {
+    const { call, put } = setup();
+    await call('owner', 'GET', '/notebooks/1');
+    const readers = [{ login: 'anna_k', role: 'viewer' }];
+    await put(readers, false);
+    searches = 0;
+    await put(readers, true);
+    await put([...readers, { login: 'bob', role: 'commenter' }], true);
+    expect(searches).toBe(1);
+});
+
+test('a malformed token is a validation error, an unknown one is not found', async () => {
+    const { call } = setup();
+    await call('owner', 'GET', '/notebooks/1');
+    for (const part of ['', '/content']) {
+        expect(await call('bob', 'GET', `/shared/short${part}`)).toMatchObject({
+            status: 400,
+            body: { code: 'validation_error' },
+        });
+        expect((await call('bob', 'GET', `/shared/${'z'.repeat(22)}${part}`)).status).toBe(404);
+    }
 });

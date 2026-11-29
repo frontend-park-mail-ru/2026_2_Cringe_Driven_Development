@@ -12,6 +12,8 @@ const ACCESS: Record<string, () => Response> = {
     lost: () => Response.json({ code: 'unauthorized', message: 'session' }, { status: 401 }),
 };
 const accessCalls: string[] = [];
+let runtimeCalls = 0;
+let runtimeDown = false;
 
 const META = {
     id: 1,
@@ -54,6 +56,10 @@ const go = Bun.serve({
             return Response.json({ id: 1, login: 'u', avatar_url: null, has_2fa: false });
         }
         if (pathname === '/identity/auth/refresh') return new Response(null, { status: 401 });
+        if (pathname === '/workspace/runtime-sessions/active') {
+            runtimeCalls += 1;
+            if (runtimeDown) return new Response(null, { status: 503 });
+        }
         const workspace = WORKSPACE[pathname];
         if (workspace) return Response.json(workspace);
         return new Response(null, { status: 404 });
@@ -214,6 +220,9 @@ const locationOf = async (path: string) =>
 test('guest on a share link returns to it after login; other addresses carry no next', async () => {
     const path = `/p/${'a'.repeat(22)}`;
     expect(await locationOf(path)).toBe(`/login?next=${encodeURIComponent(path)}`);
+    // завершающий слэш — та же ссылка
+    const share = `/p/${'a'.repeat(22)}`;
+    expect(await locationOf(`${share}/`)).toBe(`/login?next=${encodeURIComponent(share)}`);
     expect(await locationOf('/p/short')).toBe('/login');
     expect(await locationOf('/notebooks/1')).toBe('/login');
 });
@@ -240,4 +249,35 @@ test('ответы, зависящие от прав доступа, не кеш
         expect(res.status).toBe(200);
         expect(res.headers.get('Cache-Control')).toBe('no-store');
     }
+});
+
+test('отказ в доступе тоже не кешируется', async () => {
+    for (const path of [
+        '/api/notebooks/get?id=2',
+        '/api/sharing/get?notebookId=2',
+        `/api/shared/get?token=${'b'.repeat(22)}`,
+    ]) {
+        const res = await api(path);
+        expect(res.status).toBe(404);
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+    }
+});
+
+test('читатель открывает документ без окружения, даже если оно недоступно', async () => {
+    runtimeDown = true;
+    runtimeCalls = 0;
+    const res = await api('/api/notebooks/get?id=1');
+    runtimeDown = false;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ active_session: null, runtime_queue: null });
+    expect(runtimeCalls).toBe(0);
+});
+
+test('владельцу окружение по-прежнему загружается', async () => {
+    META.access.is_owner = true;
+    runtimeCalls = 0;
+    const res = await api('/api/notebooks/get?id=1');
+    META.access.is_owner = false;
+    expect(res.status).toBe(200);
+    expect(runtimeCalls).toBe(1);
 });

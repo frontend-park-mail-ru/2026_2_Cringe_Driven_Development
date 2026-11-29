@@ -42,6 +42,8 @@ const handler = createMock({
 });
 
 Bun.serve({ hostname: '127.0.0.1', port: PORT, fetch: handler });
+// dev:tunnel ждёт подтверждения именно от этого процесса: порт мог отвечать и чужому
+process.send?.('ready');
 console.log(
     `workspace-mock: http://127.0.0.1:${PORT}/api/v1 — укажите этот адрес в WORKSPACE_API_URL`,
 );

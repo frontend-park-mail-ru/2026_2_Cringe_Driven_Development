@@ -26,6 +26,12 @@
     color: var(--color-text-secondary);
 }
 
+.failure {
+    margin: 0;
+    font: var(--font-caption);
+    color: var(--color-error);
+}
+
 .people {
     display: flex;
     flex-direction: column;

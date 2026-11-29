@@ -16,10 +16,10 @@ const STALE = new Set<string | null>([
  * Настройки OnlineConf открытого блокнота. Читаются при каждом его открытии и один раз после
  * отказа сервера по лимиту, флагу или из-за недоступных настроек. Ответ на прежнее чтение не
  * применяется.
- * @param notebookId открытый блокнот
+ * @param notebookId открытый для правки блокнот; без него настройки не читаются
  */
-export function useSettings(notebookId: number): Settings {
-    const [state, setState] = useState<{ id: number; value: Settings }>({
+export function useSettings(notebookId: number | undefined): Settings {
+    const [state, setState] = useState<{ id: number | undefined; value: Settings }>({
         id: notebookId,
         value: 'loading',
     });
@@ -27,6 +27,7 @@ export function useSettings(notebookId: number): Settings {
     const reload = useCallback(() => setAttempt((current) => current + 1), []);
 
     useEffect(() => {
+        if (notebookId === undefined) return;
         const controller = new AbortController();
         // при повторном чтении того же блокнота прежнее значение держится до ответа
         setState((current) =>

@@ -212,12 +212,10 @@ function CodeOrText({
                 {...props}
                 gutter={<ExecutionCount value={cell.execution_count} />}
                 below={
-                    cell.outputs.length > 0 && (
-                        <Outputs
-                            outputs={cell.outputs as NbOutput[]}
-                            truncated={cell.output_truncated}
-                        />
-                    )
+                    <Outputs
+                        outputs={cell.outputs as NbOutput[]}
+                        truncated={cell.output_truncated}
+                    />
                 }
             />
         );
@@ -444,7 +442,8 @@ function NotebookView({ source }: { source: Source }) {
         if (threadCellGone) closeThread();
     }, [threadCellGone]);
     useEffect(() => closeThread, [id]);
-    const gate = settingsGate(useSettings(id), cells.length);
+    // лимит ячеек и запуск нужны только редактору
+    const gate = settingsGate(useSettings(view && !view.readOnly ? id : undefined), cells.length);
     const addDisabled = locked || !gate.canAdd;
     const isEmpty = ready && cells.length === 0 && notebook.orphans.length === 0;
     const broken = load === 'error' || load === 'missing';

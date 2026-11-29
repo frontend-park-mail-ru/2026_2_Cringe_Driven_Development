@@ -273,6 +273,9 @@ bun run dev:workspace-mock   # http://127.0.0.1:8090/api/v1
 требует, `BFF_KEY` и файлы `GO_API_TLS_*_FILE`. BFF направляется на мок через
 `WORKSPACE_API_URL=http://127.0.0.1:8090/api/v1`. С туннелем мок запускается сам:
 `DEV_WORKSPACE_MOCK=1 bun run dev:tunnel` — Identity и OnlineConf остаются настоящими (production).
+Настоящий Workspace в этом режиме не пробрасывается и не проверяется; порт 8090 должен быть
+свободен. Dev запускается после подтверждения от самого мока, а его завершение останавливает dev и
+туннель.
 Вне production BFF ходит по `http://127.0.0.1` без TLS даже при заданных `GO_API_TLS_*_FILE`.
 
 В моке один демо-блокнот; владелец — первый вошедший после запуска мока. Есть чтение блокнота и
@@ -340,7 +343,7 @@ GO_API_TLS_KEY_FILE=/absolute/path/to/client.key
 bun run dev:tunnel   # туннель, затем bun run dev: https://localhost:5173
 ```
 
-Команда обращается к **production Go** и использует ваш SSH-доступ к gateway: поднимает туннель и проверяет `/health` всех трёх API и запускает `bun run dev` с `IDENTITY_API_URL`, `WORKSPACE_API_URL` и `ONLINECONF_API_URL` туннеля поверх `.env`. Нет
+Команда обращается к **production Go** и использует ваш SSH-доступ к gateway: поднимает туннель, проверяет `/health` всех трёх API (с `DEV_WORKSPACE_MOCK=1` — только Identity и OnlineConf) и запускает `bun run dev` с `IDENTITY_API_URL`, `WORKSPACE_API_URL` и `ONLINECONF_API_URL` туннеля поверх `.env`. Нет
 переменной, занят порт `18444`, `18445` или `18446` или туннель не поднялся — команда завершается с причиной, Vite и BFF не
 запускаются. Ctrl+C останавливает dev и туннель, обрыв туннеля — dev. Обычный `bun run dev` туннель не
 запускает. Подробности — `scripts/dev/tunnel.ts`.

@@ -38,7 +38,7 @@ function SearchButton({ open, onOpen }: NonNullable<RuntimeActionsProps['search'
             icon="search"
             className={styles.button}
             expanded={open}
-            controls={SEARCH_PANEL_ID}
+            controls={open ? SEARCH_PANEL_ID : undefined}
             onClick={onOpen}
         >
             Поиск

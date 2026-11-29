@@ -8,17 +8,22 @@ import { Modal } from '@components/Modal/Modal';
 import { useSessionStore } from '@stores/session';
 import { hideSnackbar, showSnackbar } from '@stores/snackbar';
 import { showToast } from '@stores/toast';
-import { loadSharing, saveSharing } from './actions';
+import { loadSharing, saveSharing, StaleSharing } from './actions';
 import { RoleMenu } from './RoleMenu';
 import { inviteError, type Change } from './state';
 import styles from './ShareDialog.module.css';
 
 const LOGIN_ID = 'share-login';
 const RETRY_ID = 'share-retry';
-/** Пока настройки грузятся, фокусировать в диалоге нечего */
+/** Пока настройки грузятся, фокус держит заглушка: он не остаётся за окном */
 const LOADING_ID = 'share-loading';
+/** «Повторить» у ошибки записи */
+const FAILURE_ID = 'share-failure-retry';
 
 type Load = 'loading' | 'error' | NotebookSharing;
+
+/** Ошибка записи в окне; без `change` повторять нечего */
+type Failure = { text: string; change?: Change };
 
 /** Тост успеха; смена роли и отзыв видны по списку */
 const successText = (change: Change): string | undefined => {
@@ -42,7 +47,8 @@ interface ShareDialogProps {
 
 /**
  * «Поделиться блокнотом»: приглашение по логину, роли читателей и публичная ссылка. Список
- * меняется только по ответу сервера; одновременно идёт один запрос.
+ * меняется только по ответу сервера; одновременно идёт один запрос, и до ответа окно не
+ * закрывается — иначе об отказе никто не узнает.
  */
 export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
     const ownLogin = useSessionStore((state) => state.user?.login ?? '');
@@ -51,11 +57,14 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
     const [login, setLogin] = useState('');
     const [fieldError, setFieldError] = useState<string | undefined>(undefined);
     const [pending, setPending] = useState<Change | undefined>(undefined);
+    const [failure, setFailure] = useState<Failure | undefined>(undefined);
+    /** Что в поле сейчас: ответ «не найден» относится только к отправленному логину */
+    const loginRef = useRef('');
     /** Рендер асинхронный: обработчикам нужны настройки и признак запроса без ожидания коммита */
     const sharingRef = useRef<NotebookSharing | undefined>(undefined);
     const busyRef = useRef(false);
     const aliveRef = useRef(true);
-    /** Снекбар этого диалога: закрытие его снимает */
+    /** Снекбар копирования: закрытие диалога его снимает */
     const snackbarRef = useRef<number | undefined>(undefined);
 
     /** Откуда начато действие: на время запроса элемент выключается и теряет фокус */
@@ -109,6 +118,11 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
         const from = returnFocusRef.current;
         if (pending || !from) return;
         returnFocusRef.current = null;
+        const retry = document.getElementById(FAILURE_ID);
+        if (retry) {
+            retry.focus();
+            return;
+        }
         if (document.activeElement !== document.body) return;
         // элемент мог исчезнуть вместе со строкой читателя или остаться выключенным
         const usable =
@@ -130,6 +144,7 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
         busyRef.current = true;
         returnFocusRef.current = document.activeElement;
         dropSnackbar();
+        setFailure(undefined);
         setFieldError(undefined);
         setPending(change);
         try {
@@ -137,21 +152,30 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
             if (!aliveRef.current) return;
             sharingRef.current = next;
             setLoad(next);
-            if ('invite' in change) {
-                setLogin((current) => (current.trim() === change.invite ? '' : current));
+            if ('invite' in change && loginRef.current.trim() === change.invite) {
+                loginRef.current = '';
+                setLogin('');
             }
             const text = successText(change);
             if (text) showToast(text);
         } catch (error) {
             if (!aliveRef.current || gone(error)) return;
-            if (isBffError(error) && error.appCode === 'unknown_login' && 'invite' in change) {
-                setFieldError('Пользователь не найден');
+            if (error instanceof StaleSharing) {
+                sharingRef.current = error.current;
+                setLoad(error.current);
+                setFailure({
+                    text: 'Настройки изменились. Проверьте список и повторите действие.',
+                });
                 return;
             }
-            snackbarRef.current = showSnackbar(failureText(change), {
-                label: 'Повторить',
-                onClick: () => void apply(change),
-            });
+            if (isBffError(error) && error.appCode === 'unknown_login' && 'invite' in change) {
+                if (loginRef.current.trim() === change.invite) {
+                    setFieldError('Пользователь не найден');
+                }
+                return;
+            }
+            // внутри окна, а не снекбаром: фокус модалки до снекбара не доходит
+            setFailure({ text: failureText(change), change });
         } finally {
             busyRef.current = false;
             if (aliveRef.current) setPending(undefined);
@@ -184,10 +208,17 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
             title="Поделиться блокнотом"
             initialFocusId={sharing ? LOGIN_ID : load === 'error' ? RETRY_ID : LOADING_ID}
             className={styles.dialog}
+            locked={busy}
             onClose={onClose}
         >
             {load === 'loading' && (
-                <div key="loading" className={styles.skeleton} aria-busy="true">
+                <div
+                    key="loading"
+                    id={LOADING_ID}
+                    tabIndex={-1}
+                    className={styles.skeleton}
+                    aria-busy="true"
+                >
                     <span key="a" className={styles.bar} />
                     <span key="b" className={styles.bar} />
                     <span key="c" className={styles.bar} />
@@ -211,6 +242,26 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
             )}
             {sharing && (
                 <div key="content" className={styles.content}>
+                    {failure && (
+                        <div key="failure" className={styles.section} role="alert">
+                            <p key="text" className={styles.failure}>
+                                {failure.text}
+                            </p>
+                            {failure.change && (
+                                <Button
+                                    key="retry"
+                                    id={FAILURE_ID}
+                                    variant="secondary"
+                                    className={styles.start}
+                                    onClick={() => {
+                                        if (failure.change) void apply(failure.change);
+                                    }}
+                                >
+                                    Повторить
+                                </Button>
+                            )}
+                        </div>
+                    )}
                     <Input
                         key="invite"
                         id={LOGIN_ID}
@@ -222,6 +273,7 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
                         reserveMessage={false}
                         error={fieldError}
                         onValueChange={(value) => {
+                            loginRef.current = value;
                             setLogin(value);
                             setFieldError(undefined);
                         }}

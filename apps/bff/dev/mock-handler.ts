@@ -9,7 +9,7 @@ import type {
     NotebookReader,
     NotebookSharing,
 } from '@cdd/schemas/types';
-import { updateSharingInput } from '@cdd/schemas/validate';
+import { getSharedInput, updateSharingInput } from '@cdd/schemas/validate';
 
 /** Пользователь настоящего Identity. */
 export type MockUser = { id: number; login: string };
@@ -95,6 +95,8 @@ const notebook = (access: NotebookAccess): Notebook => ({
 export function createMock(identity: Identity): (req: Request) => Promise<Response> {
     let owner: MockUser | undefined;
     let sharing: NotebookSharing = { readers: [], link_token: null };
+    /** Найденные в Identity: у его поиска лимит 60 запросов в минуту */
+    const found = new Map<string, MockUser>();
 
     /** Права посетителя без учёта ссылки; `undefined` — блокнот ему не виден. */
     const accessOf = (user: MockUser): NotebookAccess | undefined => {
@@ -115,8 +117,9 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
         for (const { login, role } of input.data.readers) {
             // поиск Identity исключает самого спрашивающего: владелец сравнивается отдельно
             if (login.toLowerCase() === owner!.login.toLowerCase()) continue;
-            const user = await identity.find(auth, login);
+            const user = found.get(login.toLowerCase()) ?? (await identity.find(auth, login));
             if (!user) throw new MockError(400, 'unknown_login');
+            found.set(login.toLowerCase(), user);
             readers.set(user.id, { id: user.id, login: user.login, role });
         }
         const token =
@@ -159,6 +162,8 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
 
         const shared = /^GET \/shared\/([^/]+)(\/content)?$/.exec(route);
         if (shared) {
+            if (!getSharedInput({ token: shared[1] }).success)
+                throw new MockError(400, 'validation_error');
             if (shared[1] !== sharing.link_token) throw notFound();
             if (shared[2]) return CONTENT;
             return { ...notebook(accessOf(user) ?? NONE), comments_count: 0 };

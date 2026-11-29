@@ -61,6 +61,16 @@ export function pageOf(pathname: string): Page | undefined {
 export const sharedPath = (value: unknown): string | undefined =>
     typeof value === 'string' && /^\/p\/[A-Za-z0-9_-]{22,64}$/.test(value) ? value : undefined;
 
+/**
+ * Куда вернуться после входа с распознанной страницы публичной ссылки: канонический
+ * `/p/<токен>` без завершающего слэша и с проверенным токеном.
+ * @param pathname адрес открытой страницы
+ */
+export const shareReturnPath = (pathname: string): string | undefined =>
+    pageOf(pathname) === 'shared'
+        ? sharedPath(`/p/${decodeSegment(segments(pathname)[1] ?? '')}`)
+        : undefined;
+
 /** Адрес админки OnlineConf — отдельной SPA, её роутер работает с `basepath` `/onlineconf`. */
 export const isAdminPage = (pathname: string): boolean =>
     pathname === '/onlineconf' || pathname.startsWith('/onlineconf/');

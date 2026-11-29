@@ -3,7 +3,7 @@ import { serializeJsonForHtml } from '@cdd-team/serialize-javascript';
 import { type Go, createGo } from './go/api.ts';
 import { GoError } from './go/errors.ts';
 import { loadNotebook } from './notebook.ts';
-import { type Page, decodeSegment, isAdminPage, pageOf, sharedPath } from './pages.ts';
+import { type Page, decodeSegment, isAdminPage, pageOf, shareReturnPath } from './pages.ts';
 import { SessionEnded } from './session/refresh.ts';
 import { type Session, createSession } from './session/session.ts';
 import { loadSettings } from './settings.ts';
@@ -175,7 +175,7 @@ export function createHtmlHandler(
         session.setCookies(headers);
         if (!user) {
             if (!GUEST_PAGES.has(page)) {
-                const next = sharedPath(pathname);
+                const next = shareReturnPath(pathname);
                 return redirect(
                     next ? `/login?next=${encodeURIComponent(next)}` : '/login',
                     headers,

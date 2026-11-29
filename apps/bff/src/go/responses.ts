@@ -17,6 +17,7 @@ import {
     onlineConfUser,
     record,
     recordOf,
+    LOGIN,
     SHARE_TOKEN,
     string,
     url,
@@ -168,7 +169,7 @@ export const sharingResponse: Validator<NotebookSharing> = validator(
         readers: array(
             object({
                 id: int({ min: 1 }),
-                login: string(),
+                login: string(LOGIN),
                 role: oneOf(['viewer', 'commenter']),
             }),
         ),

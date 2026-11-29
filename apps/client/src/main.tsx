@@ -1,4 +1,4 @@
-import { sharedPath } from '@cdd/bff/pages';
+import { shareReturnPath } from '@cdd/bff/pages';
 import { createRoot } from '@cdd-team/react';
 
 import { onSessionLost } from './api/bff';
@@ -36,7 +36,7 @@ onSessionLost(() => {
     loseSession();
     showToast('Сессия закончилась — войдите снова', 'info');
     // с публичной ссылки после входа возвращаемся на неё
-    const next = sharedPath(location.pathname);
+    const next = shareReturnPath(location.pathname);
     void router.navigate({ to: '/login', search: next ? { next } : {}, replace: true });
 });
 

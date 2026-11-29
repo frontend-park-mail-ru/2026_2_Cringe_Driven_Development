@@ -93,8 +93,14 @@ export interface Error {
         | 'invalid_totp'
         | 'invalid_current_password'
         | 'rate_limited'
-        | 'unknown_login';
+        | 'onlineconf_unavailable'
+        | 'unknown_login'
+        | 'dependency_unavailable'
+        | 'deadline_exceeded'
+        | 'conflict'
+        | 'runtime_not_ready';
     message: string;
+    request_id?: string;
 }
 
 /** Ошибка операций профиля. */
@@ -572,26 +578,32 @@ export type WorkspacePaths = {
     '/notebooks/{id}/sharing': {
         GET: {
             params: { path: Id };
-            responses: { 200: NotebookSharing } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: NotebookSharing } & Errors<
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
+            >;
         };
         PUT: {
             params: { path: Id };
             body: Json<NotebookSharingInput>;
-            responses: { 200: NotebookSharing } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: NotebookSharing } & Errors<
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
+            >;
         };
     };
     '/shared/{token}': {
         GET: {
             params: { path: { token: string } };
-            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500, Error>;
+            responses: { 200: Notebook } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
         };
     };
     '/shared/{token}/content': {
         GET: {
             params: { path: { token: string } };
             responses: { 200: NotebookContent } & Errors<
-                400 | 401 | 403 | 404 | 500,
-                NotebookEditingError
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
             >;
         };
     };

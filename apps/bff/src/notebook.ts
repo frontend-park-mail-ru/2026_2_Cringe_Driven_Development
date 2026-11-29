@@ -56,19 +56,24 @@ export async function loadSharedNotebook(go: Go, token: string): Promise<Noteboo
 
 /**
  * Общий загрузчик блокнота для HTML и `notebooks.get`: метаданные — из `GET /notebooks/{id}`,
- * согласованные `hash` и ячейки — из одного ответа `GET /notebooks/{id}/content`, активная
- * сессия — из `GET /runtime-sessions/active`; три чтения параллельно. Очередь читается после
- * `/active` и только для сессии этого блокнота. Сбой любого чтения — ошибка, а не пустые данные.
+ * согласованные `hash` и ячейки — из одного ответа `GET /notebooks/{id}/content`, эти два чтения
+ * параллельно. Окружение — только владельцу, после метаданных: активная сессия из
+ * `GET /runtime-sessions/active`, очередь — только для сессии этого блокнота. Читателю оба поля
+ * `null`, и сбой окружения не мешает открыть документ. Сбой любого нужного чтения — ошибка, а не
+ * пустые данные.
  * @param go вызовы Go от имени сессии
  */
 
 export async function loadNotebook(go: Go, id: number): Promise<NotebookPage> {
-    const active = go.getActiveRuntimeSession();
+    const metaRead = go.getNotebook(id);
+    const active = metaRead.then((meta) =>
+        meta.access.is_owner ? go.getActiveRuntimeSession() : null,
+    );
     const queue = active.then((session) =>
         session?.notebook_id === id ? go.getRuntimeQueue(session.id) : null,
     );
     const [meta, content, activeSession, runtimeQueue] = await Promise.all([
-        go.getNotebook(id),
+        metaRead,
         go.getNotebookContent(id),
         active,
         queue,
