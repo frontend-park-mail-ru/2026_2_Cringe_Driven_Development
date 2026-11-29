@@ -12,6 +12,7 @@ export interface GitHubTarget {
 export interface GitHubOperation extends GitHubTarget {
     kind: 'read' | 'write' | 'unknown';
     operation: string;
+    timeoutMs?: number;
 }
 
 /** Время и ожидание для общего бюджета повторов. */
@@ -112,7 +113,7 @@ export async function runGitHubRequest<T>(
     let fallbackDelay = 60_000;
     for (let attempt = 1; ; attempt++) {
         try {
-            const result = await send(AbortSignal.timeout(20_000));
+            const result = await send(AbortSignal.timeout(context.timeoutMs ?? 20_000));
             if (attempt > 1)
                 console.warn(`GitHub ${operation} attempt=${attempt} decision=recovered`);
             return result;

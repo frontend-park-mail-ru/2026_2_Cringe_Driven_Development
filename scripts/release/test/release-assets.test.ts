@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { assetsOf, renderSums, sha256, tagOf, verifyRelease } from '../releases.ts';
+import { updateReleaseBoard } from '../board.ts';
+import { assetsOf, publishRelease, renderSums, sha256, tagOf, verifyRelease } from '../releases.ts';
 
 const ancestorSha = 'a'.repeat(40);
 const signedQueryMarker = 'SIGNED-QUERY-SECRET';
@@ -46,6 +47,8 @@ const release = {
 const originalFetch = globalThis.fetch;
 const environment = {
     GITHUB_REPOSITORY: repo,
+    ADD_TO_PROJECT_PAT: token,
+    GITHUB_RUN_ID: '1',
     GITHUB_TOKEN: token,
     GITHUB_API_URL: 'https://api.github.com',
     GITHUB_SERVER_URL: 'https://github.com',
@@ -217,5 +220,182 @@ test('показывает нарушенное условие SHA256SUMS без
     expect(diagnostic).toContain('SHA256SUMS: неверный формат');
     expect(diagnostic + logs.join()).not.toContain(signedQueryMarker);
     expect(manifestRedirects).toHaveLength(0);
+    expect(delays).toEqual([]);
+});
+
+test.each([
+    [307, false, 'http'],
+    [308, true, 'http'],
+    [null, false, 'network'],
+] as const)(
+    'загрузка %s: одна отправка и безопасная исходная причина',
+    async (status, badReadback, category) => {
+        const draft = { ...release, draft: true, assets: release.assets.slice(0, 3) };
+        const manifest = JSON.parse(contents['release.json']);
+        stubAssets(() => new Response(contents['release.json']));
+        const fetchAssets = globalThis.fetch;
+        let uploads = 0;
+        let readbacks = 0;
+        let cleanup = 0;
+        globalThis.fetch = (async (input, init) => {
+            const url = new URL(String(input));
+            if (url.hostname === 'ghcr.io') {
+                if (url.pathname === '/token') return Response.json({ token });
+                if (url.pathname.includes('/manifests/'))
+                    return Response.json({ config: { digest: manifest.image_id } });
+                return Response.json({
+                    config: { Labels: { 'org.opencontainers.image.revision': ancestorSha } },
+                });
+            }
+            if (url.hostname === 'uploads.github.com') {
+                uploads++;
+                if (status === null) throw new Error(signedQueryMarker);
+                if (init?.redirect !== 'manual') uploads++;
+                return new Response(signedQueryMarker, {
+                    status,
+                    headers: {
+                        location: 'https://storage.example/?sig=' + signedQueryMarker,
+                        'x-github-request-id': requestId,
+                    },
+                });
+            }
+            if (url.pathname.endsWith('/releases')) return Response.json([draft]);
+            if (url.pathname.endsWith('/releases/1')) {
+                if (init?.method === 'PATCH') return Response.json(draft);
+                readbacks++;
+                if (badReadback) return new Response(token, { status: 404 });
+                return Response.json({
+                    ...draft,
+                    assets: [{ ...draft.assets[2], id: 7, state: 'starter' }],
+                });
+            }
+            if (init?.method === 'DELETE') {
+                if (url.pathname.endsWith('/releases/assets/7')) cleanup++;
+                return new Response(null, { status: 204 });
+            }
+            return fetchAssets(input, init);
+        }) as typeof fetch;
+        const error = await publishRelease({
+            sha: ancestorSha,
+            imageRef: manifest.image_ref,
+            body: '',
+            notification: manifest.notification,
+        }).then(
+            () => '',
+            (failure: Error) => failure.message,
+        );
+        expect({ uploads, readbacks, cleanup }).toEqual({
+            uploads: 1,
+            readbacks: 1,
+            cleanup: badReadback ? 0 : 1,
+        });
+        expect(error).toContain('asset=release.json');
+        expect(error).toContain('category=' + category);
+        if (status !== null) {
+            expect(error).toContain('status=' + status);
+            expect(error).toContain('requestId=' + requestId);
+        }
+        expect([error, ...logs].join('\n')).not.toContain(signedQueryMarker);
+        expect([error, ...logs].join('\n')).not.toContain(token);
+        expect(delays).toEqual([]);
+    },
+);
+
+test('неполная Issue видна по номеру без ID из переменных GraphQL', async () => {
+    const boardRepo = 'Cringe-Driven-Development-Team/frontend';
+    const prefix = '/repos/' + boardRepo;
+    process.env.GITHUB_REPOSITORY = boardRepo;
+    const baseSha = 'e'.repeat(40);
+    const report = {
+        baseSha,
+        headSha: ancestorSha,
+        complete: true,
+        prs: [],
+        issues: [{ id: signedQueryMarker, number: 42, title: '', repo: boardRepo, prNumbers: [] }],
+    };
+    const publication = JSON.stringify({
+        ...JSON.parse(contents['release.json']),
+        ci_run: run.replace(repo, boardRepo),
+        publication_run: run.replace(repo, boardRepo),
+        notification: { base_sha: baseSha, report_url: null, run_attempt: 1 },
+    });
+    const publicationSums = renderSums({ ...sums, 'release.json': sha256(publication) });
+    const boardRelease = {
+        ...release,
+        assets: release.assets.map((asset) => {
+            const content = asset.id === 3 ? publication : asset.id === 4 ? publicationSums : null;
+            return content
+                ? {
+                      ...asset,
+                      size: Buffer.byteLength(content),
+                      digest: 'sha256:' + sha256(content),
+                  }
+                : asset;
+        }),
+    };
+    const paths: string[] = [];
+    globalThis.fetch = (async (input, init) => {
+        const path = new URL(String(input)).pathname.replace(prefix, '');
+        paths.push(path);
+        if (path === '') return Response.json({ full_name: boardRepo, default_branch: 'main' });
+        if (path.startsWith('/compare/')) {
+            const sha = path.slice('/compare/'.length).split('...')[0];
+            return Response.json({
+                status: 'ahead',
+                base_commit: { sha },
+                merge_base_commit: { sha },
+            });
+        }
+        if (path === '/branches/main') return Response.json({ commit: { sha: ancestorSha } });
+        if (path.startsWith('/releases/tags/')) return Response.json(boardRelease);
+        if (path.startsWith('/git/ref/tags/'))
+            return Response.json({ object: { sha: ancestorSha, type: 'commit' } });
+        if (path === '/releases/assets/4') return new Response(publicationSums);
+        if (path === '/releases/assets/3') return new Response(publication);
+        if (path === '/actions/runs/1')
+            return Response.json({
+                workflow_id: 12,
+                path: '.github/workflows/ci.yml',
+                event: 'push',
+                head_branch: 'main',
+                head_sha: ancestorSha,
+                run_attempt: 1,
+                repository: { full_name: boardRepo },
+                head_repository: { full_name: boardRepo },
+            });
+        if (path === '/actions/workflows/ci.yml') return Response.json({ id: 12 });
+        if (path === '/graphql') {
+            const { query } = JSON.parse(String(init?.body));
+            if (query.includes('query ReleaseProject'))
+                return Response.json({
+                    data: {
+                        organization: {
+                            projectV2: {
+                                id: 'project',
+                                viewerCanUpdate: true,
+                                fields: {
+                                    nodes: [
+                                        {
+                                            id: 'status',
+                                            name: 'Status',
+                                            options: [{ id: 'ready', name: 'Ready for release' }],
+                                        },
+                                    ],
+                                    pageInfo: { hasNextPage: false },
+                                },
+                            },
+                        },
+                    },
+                });
+            if (query.includes('query BoardIssue')) return Response.json({ data: { node: null } });
+        }
+        throw new Error('Неожиданный запрос');
+    }) as typeof fetch;
+    const result = await updateReleaseBoard('publish', report);
+    expect(result).toMatchObject({ changed: 0, skipped: 0 });
+    expect(result.errors).toHaveLength(1);
+    expect([...result.errors, ...logs].join('\n')).not.toContain(signedQueryMarker);
+    expect(result.errors[0]).toContain('Issue #42');
+    expect(paths.filter((path) => path === '/graphql')).toHaveLength(2);
     expect(delays).toEqual([]);
 });

@@ -532,29 +532,44 @@ async function uploadAsset(release: GitHubRelease, name: string, path: string): 
     const hex = await fileSha256(path);
     const url = `${release.upload_url.replace(/\{.*\}$/, '')}?name=${encodeURIComponent(name)}`;
     try {
-        const res = await fetch(url, {
-            method: 'POST',
-            headers: {
-                ...authHeaders(),
-                Accept: 'application/vnd.github+json',
-                'Content-Type': 'application/octet-stream',
-                'Content-Length': String(statSync(path).size),
+        await runGitHubRequest(
+            {
+                kind: 'write',
+                operation: 'upload-release-asset',
+                asset: name,
+                timeoutMs: 60 * 60_000,
             },
-            body: Bun.file(path),
-            signal: AbortSignal.timeout(60 * 60_000),
-        });
-        if (!res.ok) throw new ReleaseError(`${res.status} ${await res.text()}`);
-    } catch (error) {
-        const current = (await api<GitHubRelease>(`/releases/${release.id}`)).assets.find(
-            (asset) => asset.name === name,
+            async (signal) => {
+                const headers = {
+                    ...authHeaders(),
+                    Accept: 'application/vnd.github+json',
+                    'Content-Type': 'application/octet-stream',
+                    'Content-Length': String(statSync(path).size),
+                };
+                const res = await gitHubTransfer(
+                    () =>
+                        fetch(url, {
+                            method: 'POST',
+                            redirect: 'manual',
+                            headers,
+                            body: Bun.file(path),
+                            signal,
+                        }),
+                    signal,
+                );
+                await checkGitHubHttp(res, signal);
+            },
         );
+    } catch (error) {
+        const current = await api<GitHubRelease>(`/releases/${release.id}`)
+            .then(({ assets }) => assets.find((asset) => asset.name === name))
+            .catch(() => {
+                throw error;
+            });
         if (current?.state === 'uploaded' && current.digest === `sha256:${hex}`) return;
         if (current && current.state !== 'uploaded')
             await api(`/releases/assets/${current.id}`, { method: 'DELETE' });
-        throw new ReleaseError(
-            `Загрузка ${name} не завершена (${error instanceof Error ? error.message : error}); ` +
-                'незавершённый asset удалён, перезапустите job',
-        );
+        throw error;
     }
 }
 

@@ -344,3 +344,47 @@ test('передаёт ошибку SHA коммита Git compare без исх
         expect(diagnostic).not.toContain(testToken);
     }
 });
+
+test('board выводит причину неверного SHA ветки в CLI и Summary без значения из GitHub', () => {
+    writeFileSync(
+        join(temp, 'report.json'),
+        JSON.stringify({
+            kind: 'publish',
+            sha,
+            report: { baseSha: ancestorSha, headSha: sha, prs: [], issues: [], complete: true },
+        }),
+    );
+    const preload = join(temp, 'github.ts');
+    writeFileSync(
+        preload,
+        `globalThis.fetch = async (input) => {
+            const repo = ${JSON.stringify(repo)};
+            const path = new URL(String(input)).pathname.replace('/repos/' + repo, '');
+            console.log(path);
+            if (path === '') return Response.json({ full_name: repo, default_branch: 'main' });
+            if (path === '/branches/main')
+                return Response.json({ commit: { sha: ${JSON.stringify(testToken)} } });
+            if (path === '/compare/${ancestorSha}...${sha}')
+                return Response.json({
+                    status: 'ahead',
+                    base_commit: { sha: '${ancestorSha}' },
+                    merge_base_commit: { sha: '${ancestorSha}' },
+                });
+            throw new Error('Неожиданный запрос');
+        };`,
+    );
+    const result = Bun.spawnSync(
+        [process.execPath, '--preload', preload, entry, 'board', 'publish', sha],
+        { cwd: temp, env: process.env, stderr: 'pipe', stdout: 'pipe' },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString().trim().split('\n')).toEqual([
+        `/compare/${ancestorSha}...${sha}`,
+        '/branches/main',
+    ]);
+    for (const diagnostic of [result.stderr.toString(), summary()]) {
+        expect(diagnostic).not.toContain(testToken);
+        expect(diagnostic).toContain('Некорректный SHA default branch');
+        expect(diagnostic).toContain('Изменено: 0; пропущено: 0');
+    }
+});

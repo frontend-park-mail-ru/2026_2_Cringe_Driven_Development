@@ -1,4 +1,4 @@
-import { need, ReleaseError, checkSha } from './env.ts';
+import { need, ReleaseError, checkSha, isSha } from './env.ts';
 import { api, graphql, listDeployments, PRODUCTION_ENV } from './github.ts';
 import type { ChangeReport, ReleaseKind } from './report.ts';
 import { mergedIssuePullRequests, type LinkedIssue } from './catalog.ts';
@@ -172,7 +172,7 @@ async function issueState(linked: LinkedIssue, projectId: string) {
             !Array.isArray(issue.timelineItems?.nodes) ||
             typeof issue.timelineItems.pageInfo?.hasPreviousPage !== 'boolean'
         )
-            throw new ReleaseError(`Нет полной Issue ${id}`);
+            throw new ReleaseError(`Нет полной Issue #${number}`);
         if (
             issue.timelineItems.nodes.some(
                 (event) =>
@@ -312,14 +312,15 @@ export async function updateReleaseBoard(
     const repository = await api<{ full_name: string; default_branch: string }>('');
     if (repository.full_name !== repo || !repository.default_branch)
         throw new ReleaseError('Нет default branch репозитория');
-    const main = async () =>
-        checkSha(
-            (
-                await api<{ commit: { sha: string } }>(
-                    `/branches/${encodeURIComponent(repository.default_branch)}`,
-                )
-            ).commit?.sha,
+    const main = async () => {
+        const branch = await api<{ commit?: { sha?: unknown } }>(
+            `/branches/${encodeURIComponent(repository.default_branch)}`,
         );
+        const sha = branch?.commit?.sha;
+        if (typeof sha !== 'string' || !isSha(sha))
+            throw new ReleaseError('Некорректный SHA default branch');
+        return sha;
+    };
     if (
         !(await contains(report.baseSha, report.headSha)) ||
         !(await contains(report.headSha, await main()))
