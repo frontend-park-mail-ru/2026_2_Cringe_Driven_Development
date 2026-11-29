@@ -641,6 +641,8 @@ function NotebookView({ source }: { source: Source }) {
                                 <span key="count">
                                     {plural(cells.length, 'ячейка', 'ячейки', 'ячеек')}
                                 </span>
+                                {/* на узком экране бейдж в ряду шапки сжал бы название */}
+                                {view?.badge && narrow && <Badge key="badge">{view.badge}</Badge>}
                                 {execution && (
                                     <SaveStatus
                                         key="run"
@@ -663,7 +665,7 @@ function NotebookView({ source }: { source: Source }) {
                             </p>
                         )}
                     </div>
-                    {view?.badge && <Badge key="badge">{view.badge}</Badge>}
+                    {view?.badge && !narrow && <Badge key="badge">{view.badge}</Badge>}
                     {ready && canShare && !narrow && (
                         <Button
                             key="share"

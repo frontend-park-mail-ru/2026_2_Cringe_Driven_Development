@@ -17,12 +17,13 @@
 
 .invite {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: 12px;
 }
 
 .field {
-    flex: 1;
+    flex: 1 1 200px;
     min-width: 0;
 }
 
@@ -30,6 +31,12 @@
 .inviteButton {
     flex: none;
     margin-top: 30px;
+
+    /* под полем отступ подписи не нужен */
+    @media (max-width: 480px) {
+        flex: 1;
+        margin-top: 0;
+    }
 }
 
 .text {
@@ -49,12 +56,18 @@
 
 .person {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 12px;
+
+    /* роль, не поместившаяся рядом с логином, переносится и остаётся справа */
+    & > :last-child {
+        margin-left: auto;
+    }
 }
 
 .login {
-    flex: 1;
+    flex: 1 1 64px;
     min-width: 0;
     overflow: hidden;
     font: var(--font-body-accent);

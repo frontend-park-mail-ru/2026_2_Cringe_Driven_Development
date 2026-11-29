@@ -58,6 +58,9 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
     /** Снекбар этого диалога: закрытие его снимает */
     const snackbarRef = useRef<number | undefined>(undefined);
 
+    /** Откуда начато действие: на время запроса элемент выключается и теряет фокус */
+    const returnFocusRef = useRef<Element | null>(null);
+
     const dropSnackbar = () => {
         if (snackbarRef.current !== undefined) hideSnackbar(snackbarRef.current);
     };
@@ -102,6 +105,17 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
         };
     }, [notebookId, attempt]);
 
+    useEffect(() => {
+        const from = returnFocusRef.current;
+        if (pending || !from) return;
+        returnFocusRef.current = null;
+        if (document.activeElement !== document.body) return;
+        // элемент мог исчезнуть вместе со строкой читателя или остаться выключенным
+        const usable =
+            from instanceof HTMLElement && from.isConnected && !from.matches(':disabled');
+        (usable ? from : document.getElementById(LOGIN_ID))?.focus();
+    }, [pending]);
+
     const apply = async (change: Change): Promise<void> => {
         const sharing = sharingRef.current;
         if (!sharing || busyRef.current) return;
@@ -114,6 +128,7 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
             }
         }
         busyRef.current = true;
+        returnFocusRef.current = document.activeElement;
         dropSnackbar();
         setFieldError(undefined);
         setPending(change);
