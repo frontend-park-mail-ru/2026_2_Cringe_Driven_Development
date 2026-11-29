@@ -188,8 +188,6 @@ GitHub → Packages → `bff` → Package settings → Change visibility → Pub
 `failure`; не запускался или отменён — `error`. Workflow при этом красный, а не ложно успешный.
 Ошибка карточек или retention успех выкатки не отменяет.
 
-Эти условия обоих workflow проверяет `bun test scripts/release` (запускается вручную, в CI не входит).
-
 Выкатить: `Actions` → `CD` → `Run workflow` из `main`. Поле `release` можно оставить пустым
 (`gh workflow run cd.yml --ref main`): CD выберет последний по истории main опубликованный выпуск.
 Для конкретного выпуска укажите тег со страницы Release (`release-<полный SHA>`), либо выполните
