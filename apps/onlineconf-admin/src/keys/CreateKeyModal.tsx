@@ -65,16 +65,16 @@ export function CreateKeyModal({
                 contentType: 'application/json',
                 body:
                     type === 'config'
-                        ? { name: trimmed, scope, type, format: 'json', description }
+                        ? {
+                              name: trimmed,
+                              scope,
+                              type,
+                              format: 'json',
+                              description,
+                              ...(format === 'text' && { value: '' }),
+                          }
                         : { name: trimmed, scope, type, description },
             });
-            // OnlineConf создаёт конфиг со значением null: текст начинается с пустой строки
-            if (type === 'config' && format === 'text') {
-                await api('POST', '/api/onlineconf/keys/update', {
-                    contentType: 'application/json',
-                    body: { name: created.name, type: 'config', description, value: '' },
-                }).catch(() => {});
-            }
             if (form.current?.isConnected) {
                 onClose();
                 void navigate({ to: '/keys/$name', params: { name: created.name } });
