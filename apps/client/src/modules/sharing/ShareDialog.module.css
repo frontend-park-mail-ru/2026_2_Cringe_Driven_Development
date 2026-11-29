@@ -1,0 +1,103 @@
+.dialog {
+    max-width: 520px;
+}
+
+.content,
+.skeleton,
+.section,
+.link {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.content {
+    gap: 24px;
+}
+
+.invite {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.field {
+    flex: 1;
+    min-width: 0;
+}
+
+/* вровень с полем, а не с подписью над ним */
+.inviteButton {
+    flex: none;
+    margin-top: 30px;
+}
+
+.text {
+    margin: 0;
+    font: var(--font-caption);
+    color: var(--color-text-secondary);
+}
+
+.people {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.person {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.login {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font: var(--font-body-accent);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.link {
+    padding-top: 24px;
+    border-top: 1px solid var(--color-border);
+}
+
+.subtitle {
+    margin: 0;
+    font: var(--font-body-accent);
+}
+
+.linkRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+/* адрес виден целиком: его можно выделить, если буфер обмена недоступен */
+.url {
+    flex: 1;
+    min-width: 200px;
+    padding: 12px 16px;
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    background: var(--color-surface);
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.start {
+    align-self: flex-start;
+}
+
+.bar {
+    display: block;
+    height: 40px;
+    border-radius: 12px;
+    background: var(--color-surface-hover);
+}

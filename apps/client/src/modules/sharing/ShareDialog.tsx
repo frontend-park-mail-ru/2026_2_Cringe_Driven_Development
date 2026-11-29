@@ -1,0 +1,311 @@
+import { useEffect, useRef, useState } from '@cdd-team/react';
+import type { NotebookSharing } from '@cdd/schemas/types';
+import { isBffError } from '@api/bff';
+import { Avatar } from '@components/Avatar/Avatar';
+import { Button } from '@components/Button/Button';
+import { Input } from '@components/Input/Input';
+import { Modal } from '@components/Modal/Modal';
+import { useSessionStore } from '@stores/session';
+import { hideSnackbar, showSnackbar } from '@stores/snackbar';
+import { showToast } from '@stores/toast';
+import { loadSharing, saveSharing } from './actions';
+import { RoleMenu } from './RoleMenu';
+import { inviteError, type Change } from './state';
+import styles from './ShareDialog.module.css';
+
+const LOGIN_ID = 'share-login';
+const RETRY_ID = 'share-retry';
+/** Пока настройки грузятся, фокусировать в диалоге нечего */
+const LOADING_ID = 'share-loading';
+
+type Load = 'loading' | 'error' | NotebookSharing;
+
+/** Тост успеха; смена роли и отзыв видны по списку */
+const successText = (change: Change): string | undefined => {
+    if ('invite' in change) return 'Доступ выдан';
+    if ('link' in change && !change.link) return 'Ссылка удалена';
+    return undefined;
+};
+
+const failureText = (change: Change): string => {
+    if ('invite' in change) return 'Не удалось выдать доступ';
+    if ('link' in change)
+        return change.link ? 'Не удалось создать ссылку' : 'Не удалось удалить ссылку';
+    return 'Не удалось изменить доступ';
+};
+
+/** Свойства {@link ShareDialog}. */
+interface ShareDialogProps {
+    notebookId: number;
+    onClose: () => void;
+}
+
+/**
+ * «Поделиться блокнотом»: приглашение по логину, роли читателей и публичная ссылка. Список
+ * меняется только по ответу сервера; одновременно идёт один запрос.
+ */
+export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
+    const ownLogin = useSessionStore((state) => state.user?.login ?? '');
+    const [load, setLoad] = useState<Load>('loading');
+    const [attempt, setAttempt] = useState(0);
+    const [login, setLogin] = useState('');
+    const [fieldError, setFieldError] = useState<string | undefined>(undefined);
+    const [pending, setPending] = useState<Change | undefined>(undefined);
+    /** Рендер асинхронный: обработчикам нужны настройки и признак запроса без ожидания коммита */
+    const sharingRef = useRef<NotebookSharing | undefined>(undefined);
+    const busyRef = useRef(false);
+    const aliveRef = useRef(true);
+    /** Снекбар этого диалога: закрытие его снимает */
+    const snackbarRef = useRef<number | undefined>(undefined);
+
+    const dropSnackbar = () => {
+        if (snackbarRef.current !== undefined) hideSnackbar(snackbarRef.current);
+    };
+
+    useEffect(() => {
+        aliveRef.current = true;
+        return () => {
+            aliveRef.current = false;
+            dropSnackbar();
+        };
+    }, []);
+
+    /** Блокнот удалён или доступ к настройкам отобран: диалогу показывать нечего */
+    const gone = (error: unknown): boolean => {
+        if (!isBffError(error) || error.code !== 'NOT_FOUND') return false;
+        showSnackbar('Блокнот недоступен');
+        onClose();
+        return true;
+    };
+
+    /** `onClose` у страницы новый на каждую отрисовку: загрузка от него не зависит */
+    const goneRef = useRef(gone);
+    useEffect(() => {
+        goneRef.current = gone;
+    });
+
+    useEffect(() => {
+        let current = true;
+        setLoad('loading');
+        void loadSharing(notebookId).then(
+            (sharing) => {
+                if (!current) return;
+                sharingRef.current = sharing;
+                setLoad(sharing);
+            },
+            (error: unknown) => {
+                if (current && !goneRef.current(error)) setLoad('error');
+            },
+        );
+        return () => {
+            current = false;
+        };
+    }, [notebookId, attempt]);
+
+    const apply = async (change: Change): Promise<void> => {
+        const sharing = sharingRef.current;
+        if (!sharing || busyRef.current) return;
+        // «Повторить» мог устареть: пока висел снекбар, доступ выдали или список изменился
+        if ('invite' in change) {
+            const invalid = inviteError(sharing, ownLogin, change.invite);
+            if (invalid) {
+                setFieldError(invalid);
+                return;
+            }
+        }
+        busyRef.current = true;
+        dropSnackbar();
+        setFieldError(undefined);
+        setPending(change);
+        try {
+            const next = await saveSharing(notebookId, sharing, change);
+            if (!aliveRef.current) return;
+            sharingRef.current = next;
+            setLoad(next);
+            if ('invite' in change) {
+                setLogin((current) => (current === change.invite ? '' : current));
+            }
+            const text = successText(change);
+            if (text) showToast(text);
+        } catch (error) {
+            if (!aliveRef.current || gone(error)) return;
+            if (isBffError(error) && error.appCode === 'unknown_login' && 'invite' in change) {
+                setFieldError('Пользователь не найден');
+                return;
+            }
+            snackbarRef.current = showSnackbar(failureText(change), {
+                label: 'Повторить',
+                onClick: () => void apply(change),
+            });
+        } finally {
+            busyRef.current = false;
+            if (aliveRef.current) setPending(undefined);
+        }
+    };
+
+    const invite = (value: string) => {
+        if (value) void apply({ invite: value });
+    };
+
+    const copy = async (url: string) => {
+        dropSnackbar();
+        try {
+            await navigator.clipboard.writeText(url);
+            if (aliveRef.current) showToast('Ссылка скопирована');
+        } catch {
+            if (aliveRef.current)
+                snackbarRef.current = showSnackbar('Не удалось скопировать ссылку');
+        }
+    };
+
+    const sharing = typeof load === 'string' ? undefined : load;
+    const busy = pending !== undefined;
+    const linkUrl = sharing?.link_token ? `${location.origin}/p/${sharing.link_token}` : undefined;
+
+    return (
+        <Modal
+            title="Поделиться блокнотом"
+            initialFocusId={sharing ? LOGIN_ID : load === 'error' ? RETRY_ID : LOADING_ID}
+            className={styles.dialog}
+            onClose={onClose}
+        >
+            {load === 'loading' && (
+                <div key="loading" className={styles.skeleton} aria-busy="true">
+                    <span key="a" className={styles.bar} />
+                    <span key="b" className={styles.bar} />
+                    <span key="c" className={styles.bar} />
+                </div>
+            )}
+            {load === 'error' && (
+                <div key="error" className={styles.section}>
+                    <p key="text" className={styles.text} role="alert">
+                        Не удалось загрузить настройки доступа
+                    </p>
+                    <Button
+                        key="retry"
+                        id={RETRY_ID}
+                        variant="secondary"
+                        className={styles.start}
+                        onClick={() => setAttempt((current) => current + 1)}
+                    >
+                        Повторить
+                    </Button>
+                </div>
+            )}
+            {sharing && (
+                <div key="content" className={styles.content}>
+                    <div key="invite" className={styles.invite}>
+                        <div key="field" className={styles.field}>
+                            <Input
+                                id={LOGIN_ID}
+                                label="Пригласить по логину"
+                                name="login"
+                                value={login}
+                                placeholder="Логин пользователя"
+                                autocomplete="off"
+                                reserveMessage={false}
+                                error={fieldError}
+                                onValueChange={(value) => {
+                                    setLogin(value);
+                                    setFieldError(undefined);
+                                }}
+                                onEnter={invite}
+                            />
+                        </div>
+                        <Button
+                            key="button"
+                            variant={login ? 'primary' : 'secondary'}
+                            className={styles.inviteButton}
+                            disabled={!login || (busy && !(pending && 'invite' in pending))}
+                            loading={pending && 'invite' in pending}
+                            onClick={() => {
+                                // значение из поля: state мог ещё не перерисоваться
+                                const field = document.getElementById(LOGIN_ID);
+                                invite((field as HTMLInputElement | null)?.value ?? login);
+                            }}
+                        >
+                            Пригласить
+                        </Button>
+                    </div>
+                    <div key="access" className={styles.section}>
+                        <h3 key="title" className={styles.text}>
+                            Есть доступ
+                        </h3>
+                        <ul key="people" className={styles.people}>
+                            <li key="owner" className={styles.person}>
+                                <Avatar key="avatar" login={ownLogin} />
+                                <span key="login" className={styles.login}>
+                                    {ownLogin}
+                                </span>
+                                <span key="role" className={styles.text}>
+                                    Владелец
+                                </span>
+                            </li>
+                            {sharing.readers.map((reader) => (
+                                <li key={`reader-${reader.id}`} className={styles.person}>
+                                    <Avatar key="avatar" login={reader.login} />
+                                    <span key="login" className={styles.login}>
+                                        {reader.login}
+                                    </span>
+                                    <RoleMenu
+                                        key="role"
+                                        login={reader.login}
+                                        role={reader.role}
+                                        disabled={busy}
+                                        onChange={(role) =>
+                                            void apply({ login: reader.login, role })
+                                        }
+                                    />
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                    <div key="link" className={styles.link}>
+                        <h3 key="title" className={styles.subtitle}>
+                            Публичная ссылка
+                        </h3>
+                        <p key="hint" className={styles.text}>
+                            {linkUrl
+                                ? 'Любой, у кого есть ссылка, после входа откроет блокнот только для чтения. В «Есть доступ» он не попадает.'
+                                : 'Создайте ссылку: любой, кто откроет её после входа, увидит блокнот только для чтения.'}
+                        </p>
+                        {linkUrl ? (
+                            <div key="row" className={styles.linkRow}>
+                                <span key="url" className={styles.url}>
+                                    {linkUrl.replace(/^https?:\/\//, '')}
+                                </span>
+                                <Button key="copy" icon="copy" onClick={() => void copy(linkUrl)}>
+                                    Копировать
+                                </Button>
+                            </div>
+                        ) : (
+                            <Button
+                                key="create"
+                                variant="secondary"
+                                icon="link"
+                                className={styles.start}
+                                disabled={busy && !(pending && 'link' in pending)}
+                                loading={pending && 'link' in pending}
+                                onClick={() => void apply({ link: true })}
+                            >
+                                Создать ссылку
+                            </Button>
+                        )}
+                        {linkUrl && (
+                            <Button
+                                key="remove"
+                                variant="secondary"
+                                className={styles.start}
+                                disabled={busy && !(pending && 'link' in pending)}
+                                loading={pending && 'link' in pending}
+                                onClick={() => void apply({ link: false })}
+                            >
+                                Удалить ссылку
+                            </Button>
+                        )}
+                    </div>
+                </div>
+            )}
+        </Modal>
+    );
+}

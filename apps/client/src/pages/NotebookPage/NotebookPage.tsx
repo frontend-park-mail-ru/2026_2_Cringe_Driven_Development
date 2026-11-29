@@ -17,6 +17,7 @@ import { StateBlock } from '@components/StateBlock/StateBlock';
 import { clsx } from '@cdd-team/clsx';
 import { useNavigate, useParams } from '@cdd-team/router';
 import { DeleteNotebookDialog } from '@modules/notebookDelete/DeleteNotebookDialog';
+import { ShareDialog } from '@modules/sharing/ShareDialog';
 import {
     addCell,
     leaveNotebook,
@@ -47,7 +48,7 @@ import {
 import { hideSnackbar, showSnackbar } from '@stores/snackbar';
 import { showToast } from '@stores/toast';
 import { plural } from '@utils/plural';
-import { useForcedColors, useTouchDevice } from '@utils/media';
+import { useForcedColors, useNarrow, useTouchDevice } from '@utils/media';
 import { notebookView } from './access';
 import { NotebookMenu, RenameDialog, TerminateDialog } from './Actions';
 import { ConflictBanner, ConflictDialog, OrphanDraft } from './Conflict';
@@ -297,6 +298,7 @@ function NotebookView({ source }: { source: Source }) {
     const view = loaded && notebookView(loaded.access, viaLink);
     /** По ссылке своё не открывается: режим чтения и до ответа сервера */
     const readOnly = view?.readOnly ?? viaLink;
+    const canShare = loaded?.access.can_manage_sharing === true;
     /** Открыт с правом правки: при уходе есть что досылать */
     const editableRef = useRef(false);
     const [attempt, setAttempt] = useState(0);
@@ -304,7 +306,8 @@ function NotebookView({ source }: { source: Source }) {
     /** Открытый диалог удаления: открывается сразу по сессии из стора, сервер уточняет её в фоне */
     const [deleting, setDeleting] = useState(false);
     /** Открытый диалог меню «Действия с блокнотом» */
-    const [dialog, setDialog] = useState<'rename' | 'terminate' | null>(null);
+    const [dialog, setDialog] = useState<'share' | 'rename' | 'terminate' | null>(null);
+    const narrow = useNarrow();
     /** Куда перевести фокус после отрисовки: новая ячейка или соседняя после удаления */
     const [focusTarget, setFocusTarget] = useState<{ id: string | undefined } | null>(null);
     /** Созданная в этой сессии ячейка: Markdown в ней сразу открывается для ввода */
@@ -661,10 +664,21 @@ function NotebookView({ source }: { source: Source }) {
                         )}
                     </div>
                     {view?.badge && <Badge key="badge">{view.badge}</Badge>}
+                    {ready && canShare && !narrow && (
+                        <Button
+                            key="share"
+                            variant="secondary"
+                            icon="share"
+                            onClick={() => setDialog('share')}
+                        >
+                            Поделиться
+                        </Button>
+                    )}
                     {ready && !readOnly && (
                         <NotebookMenu
                             key="menu"
                             terminate={buttons.terminate}
+                            onShare={canShare && narrow ? () => setDialog('share') : undefined}
                             onRename={() => setDialog('rename')}
                             onTerminate={() => setDialog('terminate')}
                             onDelete={() => setDeleting(true)}
@@ -820,6 +834,9 @@ function NotebookView({ source }: { source: Source }) {
             </div>
             {/* конфликт остаётся в сторе и откроется, когда закроется диалог удаления */}
             {ready && !readOnly && !deleting && !dialog && <ConflictDialog key="dialog" />}
+            {dialog === 'share' && (
+                <ShareDialog key="share" notebookId={id} onClose={() => setDialog(null)} />
+            )}
             {dialog === 'rename' && notebook.meta && (
                 <RenameDialog
                     key="rename"

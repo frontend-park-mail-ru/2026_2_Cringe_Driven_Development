@@ -1,4 +1,5 @@
 import { createPortal, useEffect, type ReactNode } from '@cdd-team/react';
+import { clsx } from '@cdd-team/clsx';
 import { Icon } from '@components/Icon/Icon';
 import { IconButton } from '@components/IconButton/IconButton';
 import styles from './Modal.module.css';
@@ -23,6 +24,8 @@ interface ModalProps {
     onBack?: () => void;
     /** Идёт необратимое действие: крестик недоступен, Escape и клик по затемнению не закрывают */
     locked?: boolean;
+    /** Класс окна, например другая ширина */
+    className?: string;
     onClose: () => void;
     children: ReactNode;
 }
@@ -72,6 +75,7 @@ export function Modal({
     initialFocusId,
     onBack,
     locked = false,
+    className,
     onClose,
     children,
 }: ModalProps) {
@@ -120,7 +124,7 @@ export function Modal({
         <div id={OVERLAY_ID} className={styles.overlay}>
             <dialog
                 id={DIALOG_ID}
-                className={styles.modal}
+                className={clsx(styles.modal, className)}
                 open
                 aria-modal="true"
                 aria-labelledby={TITLE_ID}
