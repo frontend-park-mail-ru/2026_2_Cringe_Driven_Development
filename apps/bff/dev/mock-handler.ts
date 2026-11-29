@@ -1,5 +1,6 @@
-// Мок Workspace для разработки интерфейса шеринга (frontend#260): права, коды и формы ответов — по
-// spec/workspace. Состояние — в памяти процесса. В сборку и образ BFF не попадает.
+// Мок Workspace для разработки интерфейса шеринга (frontend#260): права и коды — по spec/workspace,
+// ручки sharing и public-link — по backend#184, пока их нет в спеке. Состояние — в памяти процесса.
+// В сборку и образ BFF не попадает.
 
 import type {
     Cell,
@@ -9,7 +10,7 @@ import type {
     NotebookReader,
     NotebookSharing,
 } from '@cdd/schemas/types';
-import { getSharedInput, updateSharingInput } from '@cdd/schemas/validate';
+import { getSharedInput, MAX_READERS, updateSharingInput } from '@cdd/schemas/validate';
 
 /** Пользователь настоящего Identity. */
 export type MockUser = { id: number; login: string };
@@ -76,6 +77,9 @@ const NONE: NotebookAccess = {
     can_clone: false,
 };
 
+/** Ответ без тела */
+const NO_CONTENT = Symbol('204');
+
 const notFound = () => new MockError(404, 'not_found');
 
 /** Метаданные демо-блокнота с правами посетителя. */
@@ -105,28 +109,35 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
         return reader && { ...NONE, can_comment: reader.role === 'commenter', can_clone: true };
     };
 
-    /** Заменяет настройки целиком или не меняет ничего. */
-    const replace = async (auth: string, body: unknown): Promise<NotebookSharing> => {
+    /** Меняет доступ одного пользователя; остальные читатели и ссылка не затрагиваются. */
+    const patchReader = async (auth: string, body: unknown) => {
         const input = updateSharingInput(
             typeof body === 'object' && body !== null && !('notebookId' in body)
                 ? { ...body, notebookId: NOTEBOOK.id }
                 : undefined,
         );
         if (!input.success) throw new MockError(400, 'validation_error');
-        const readers = new Map<number, NotebookReader>();
-        for (const { login, role } of input.data.readers) {
-            // поиск Identity исключает самого спрашивающего: владелец сравнивается отдельно
-            if (login.toLowerCase() === owner!.login.toLowerCase()) continue;
-            const user = found.get(login.toLowerCase()) ?? (await identity.find(auth, login));
-            if (!user) throw new MockError(400, 'unknown_login');
-            found.set(login.toLowerCase(), user);
-            readers.set(user.id, { id: user.id, login: user.login, role });
+        const { login, role } = input.data;
+        const wanted = login.toLowerCase();
+        // поиск Identity исключает самого спрашивающего: владелец сравнивается отдельно
+        if (wanted !== owner!.login.toLowerCase()) {
+            if (!role) {
+                sharing.readers = sharing.readers.filter((r) => r.login.toLowerCase() !== wanted);
+            } else {
+                const user = found.get(wanted) ?? (await identity.find(auth, login));
+                if (!user) throw new MockError(400, 'unknown_login');
+                found.set(wanted, user);
+                // список читается после поиска: за это время его мог изменить другой запрос
+                const reader: NotebookReader = { id: user.id, login: user.login, role };
+                const known = sharing.readers.some((r) => r.id === user.id);
+                if (!known && sharing.readers.length >= MAX_READERS)
+                    throw new MockError(400, 'validation_error');
+                sharing.readers = known
+                    ? sharing.readers.map((r) => (r.id === user.id ? reader : r))
+                    : [...sharing.readers, reader];
+            }
         }
-        const token =
-            sharing.link_token ??
-            Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('base64url');
-        sharing = { readers: [...readers.values()], link_token: input.data.link ? token : null };
-        return sharing;
+        return { readers: sharing.readers };
     };
 
     const handle = async (req: Request): Promise<unknown> => {
@@ -169,14 +180,33 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
             return { ...notebook(accessOf(user) ?? NONE), comments_count: 0 };
         }
 
-        const own = /^(GET|PUT) \/notebooks\/1(\/content|\/sharing)?$/.exec(route);
+        const own =
+            /^(GET|PUT|PATCH|DELETE) \/notebooks\/1(\/content|\/sharing|\/public-link)?$/.exec(
+                route,
+            );
         const access = accessOf(user);
         if (!own || !access) throw notFound();
         const [, method, part] = own;
-        if (part === '/sharing') {
+        if (part === '/sharing' || part === '/public-link') {
             if (!access.can_manage_sharing) throw notFound();
-            if (method === 'GET') return sharing;
-            return replace(auth, await req.json().catch(() => undefined));
+            if (part === '/sharing') {
+                if (method === 'GET') return { readers: sharing.readers };
+                if (method === 'PATCH')
+                    return patchReader(auth, await req.json().catch(() => undefined));
+            } else {
+                if (method === 'GET') return { link_token: sharing.link_token };
+                if (method === 'PUT') {
+                    sharing.link_token ??= Buffer.from(
+                        crypto.getRandomValues(new Uint8Array(24)),
+                    ).toString('base64url');
+                    return { link_token: sharing.link_token };
+                }
+                if (method === 'DELETE') {
+                    sharing.link_token = null;
+                    return NO_CONTENT;
+                }
+            }
+            throw notFound();
         }
         if (method !== 'GET') throw notFound();
         return part ? CONTENT : { ...notebook(access), comments_count: 0 };
@@ -185,7 +215,9 @@ export function createMock(identity: Identity): (req: Request) => Promise<Respon
     return async (req) => {
         const headers = { 'Cache-Control': 'no-store' };
         try {
-            return Response.json(await handle(req), { headers });
+            const body = await handle(req);
+            if (body === NO_CONTENT) return new Response(null, { status: 204, headers });
+            return Response.json(body, { headers });
         } catch (error) {
             const known = error instanceof MockError ? error : new MockError(500, 'internal');
             if (known !== error) console.error(error);

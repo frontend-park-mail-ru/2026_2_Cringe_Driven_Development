@@ -8,7 +8,7 @@ import { Modal } from '@components/Modal/Modal';
 import { useSessionStore } from '@stores/session';
 import { hideSnackbar, showSnackbar } from '@stores/snackbar';
 import { showToast } from '@stores/toast';
-import { loadSharing, saveSharing, StaleSharing } from './actions';
+import { loadSharing, saveSharing } from './actions';
 import { RoleMenu } from './RoleMenu';
 import { inviteError, type Change } from './state';
 import styles from './ShareDialog.module.css';
@@ -22,8 +22,8 @@ const FAILURE_ID = 'share-failure-retry';
 
 type Load = 'loading' | 'error' | NotebookSharing;
 
-/** Ошибка записи в окне; без `change` повторять нечего */
-type Failure = { text: string; change?: Change };
+/** Ошибка записи в окне: что не удалось и что повторить */
+type Failure = { text: string; change: Change };
 
 /** Тост успеха; смена роли и отзыв видны по списку */
 const successText = (change: Change): string | undefined => {
@@ -148,8 +148,9 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
         setFieldError(undefined);
         setPending(change);
         try {
-            const next = await saveSharing(notebookId, sharing, change);
+            const part = await saveSharing(notebookId, change);
             if (!aliveRef.current) return;
+            const next = { ...sharing, ...part };
             sharingRef.current = next;
             setLoad(next);
             if ('invite' in change && loginRef.current.trim() === change.invite) {
@@ -160,14 +161,6 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
             if (text) showToast(text);
         } catch (error) {
             if (!aliveRef.current || gone(error)) return;
-            if (error instanceof StaleSharing) {
-                sharingRef.current = error.current;
-                setLoad(error.current);
-                setFailure({
-                    text: 'Настройки изменились. Проверьте список и повторите действие.',
-                });
-                return;
-            }
             if (isBffError(error) && error.appCode === 'unknown_login' && 'invite' in change) {
                 if (loginRef.current.trim() === change.invite) {
                     setFieldError('Пользователь не найден');
@@ -247,19 +240,15 @@ export function ShareDialog({ notebookId, onClose }: ShareDialogProps) {
                             <p key="text" className={styles.failure}>
                                 {failure.text}
                             </p>
-                            {failure.change && (
-                                <Button
-                                    key="retry"
-                                    id={FAILURE_ID}
-                                    variant="secondary"
-                                    className={styles.start}
-                                    onClick={() => {
-                                        if (failure.change) void apply(failure.change);
-                                    }}
-                                >
-                                    Повторить
-                                </Button>
-                            )}
+                            <Button
+                                key="retry"
+                                id={FAILURE_ID}
+                                variant="secondary"
+                                className={styles.start}
+                                onClick={() => void apply(failure.change)}
+                            >
+                                Повторить
+                            </Button>
                         </div>
                     )}
                     <Input

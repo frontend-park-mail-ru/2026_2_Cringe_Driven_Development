@@ -25,7 +25,7 @@ import {
     validator,
     type Validator,
 } from '@cdd/schemas/validate';
-import type { NotebookSharing } from '@cdd/schemas/types';
+import type { NotebookReaders, PublicLink } from '@cdd/schemas/types';
 
 import type {
     AuthResponse,
@@ -163,8 +163,8 @@ export const notebookResponse: Validator<Notebook> = validator(
     }),
 );
 
-/** Настройки доступа блокнота. */
-export const sharingResponse: Validator<NotebookSharing> = validator(
+/** Читатели блокнота с ролями. */
+export const readersResponse: Validator<NotebookReaders> = validator(
     object({
         readers: array(
             object({
@@ -173,8 +173,17 @@ export const sharingResponse: Validator<NotebookSharing> = validator(
                 role: oneOf(['viewer', 'commenter']),
             }),
         ),
-        link_token: nullable(string(SHARE_TOKEN)),
     }),
+);
+
+/** Публичная ссылка блокнота или её отсутствие. */
+export const publicLinkResponse: Validator<PublicLink> = validator(
+    object({ link_token: nullable(string(SHARE_TOKEN)) }),
+);
+
+/** Созданная ссылка: без токена успеха нет. */
+export const createdLinkResponse: Validator<{ link_token: string }> = validator(
+    object({ link_token: string(SHARE_TOKEN) }),
 );
 
 /** Содержимое блокнота: редакция и ячейки, у code-ячеек — сохранённые результаты. */

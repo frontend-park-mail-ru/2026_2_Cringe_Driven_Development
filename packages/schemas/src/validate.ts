@@ -493,19 +493,13 @@ export const MAX_READERS = 100;
 /** Query настроек доступа блокнота. */
 export const getSharingInput = validator(query({ notebookId: intParam({ min: 1 }) }));
 
-/** Замена настроек доступа: все читатели с ролями и должна ли быть публичная ссылка. */
+/** Доступ одного пользователя: роль или `null` — забрать. */
 export const updateSharingInput = validator(
-    object(
-        {
-            notebookId,
-            readers: array(object({ login, role: oneOf(['viewer', 'commenter']) }, 'strict'), {
-                max: MAX_READERS,
-            }),
-            link: boolean,
-        },
-        'strict',
-    ),
+    object({ notebookId, login, role: nullable(oneOf(['viewer', 'commenter'])) }, 'strict'),
 );
+
+/** Создание и удаление публичной ссылки. */
+export const publicLinkInput = validator(object({ notebookId }, 'strict'));
 
 /** Query блокнота по публичной ссылке. */
 export const getSharedInput = validator(query({ token: string(SHARE_TOKEN) }));

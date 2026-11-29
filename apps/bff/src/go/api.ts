@@ -37,8 +37,9 @@ import type {
     TwoFactorSetupResponse,
     UpdateCurrentUserRequest,
     User,
-    NotebookSharing,
-    NotebookSharingInput,
+    NotebookReaderInput,
+    NotebookReaders,
+    PublicLink,
 } from '@cdd/schemas/types';
 
 import type { Session } from '../session/session.ts';
@@ -65,7 +66,9 @@ import {
     runtimeExecutionResponse,
     runtimeQueueResponse,
     runtimeSessionResponse,
-    sharingResponse,
+    createdLinkResponse,
+    publicLinkResponse,
+    readersResponse,
     stoppedResponse,
     twoFactorSetupResponse,
     userResponse,
@@ -117,8 +120,11 @@ export type Go = {
         body: MoveNotebookCellRequest,
     ): Promise<NotebookContentChange>;
     removeCell(id: number, cellId: string, hash: string): Promise<NotebookContentChange>;
-    getSharing(id: number): Promise<NotebookSharing>;
-    putSharing(id: number, body: NotebookSharingInput): Promise<NotebookSharing>;
+    getReaders(id: number): Promise<NotebookReaders>;
+    updateReader(id: number, body: NotebookReaderInput): Promise<NotebookReaders>;
+    getPublicLink(id: number): Promise<PublicLink>;
+    createPublicLink(id: number): Promise<{ link_token: string }>;
+    deletePublicLink(id: number): Promise<void>;
     getSharedNotebook(token: string): Promise<Notebook>;
     getSharedNotebookContent(token: string): Promise<NotebookContent>;
     listComments(id: number, cellId: string, query: { cursor?: string }): Promise<CommentPage>;
@@ -308,7 +314,7 @@ export function createGo(session: Session): Go {
                 [200],
                 contentChangeResponse,
             ),
-        getSharing: async (id) =>
+        getReaders: async (id) =>
             unwrap(
                 await call((init) =>
                     workspaceRequest('GET', '/notebooks/{id}/sharing', {
@@ -317,12 +323,12 @@ export function createGo(session: Session): Go {
                     }),
                 ),
                 [200],
-                sharingResponse,
+                readersResponse,
             ),
-        putSharing: async (id, body) =>
+        updateReader: async (id, body) =>
             unwrap(
                 await call((init) =>
-                    workspaceRequest('PUT', '/notebooks/{id}/sharing', {
+                    workspaceRequest('PATCH', '/notebooks/{id}/sharing', {
                         params: { path: { id } },
                         contentType: 'application/json',
                         body,
@@ -330,8 +336,42 @@ export function createGo(session: Session): Go {
                     }),
                 ),
                 [200],
-                sharingResponse,
+                readersResponse,
             ),
+        getPublicLink: async (id) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('GET', '/notebooks/{id}/public-link', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [200],
+                publicLinkResponse,
+            ),
+        createPublicLink: async (id) =>
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('PUT', '/notebooks/{id}/public-link', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                [200],
+                createdLinkResponse,
+            ),
+        deletePublicLink: async (id) => {
+            unwrap(
+                await call((init) =>
+                    workspaceRequest('DELETE', '/notebooks/{id}/public-link', {
+                        params: { path: { id } },
+                        init,
+                    }),
+                ),
+                // тело не читается: спека ещё не закрепила, 204 это или 200
+                [200, 204],
+            );
+        },
         getSharedNotebook: async (token) =>
             unwrap(
                 await call((init) =>

@@ -7,8 +7,10 @@ import {
     activeRuntimeSessionResponse,
     notebookContentResponse,
     notebookListResponse,
+    createdLinkResponse,
     notebookResponse,
-    sharingResponse,
+    publicLinkResponse,
+    readersResponse,
 } from '../src/go/responses.ts';
 import { createMock, MockError } from './mock-handler.ts';
 
@@ -41,11 +43,15 @@ const setup = () => {
                 body: body === undefined ? undefined : JSON.stringify(body),
             }),
         );
-        return { status: res.status, body: (await res.json()) as any };
+        const text = await res.text();
+        return { status: res.status, body: (text ? JSON.parse(text) : undefined) as any };
     };
-    const put = (readers: unknown, link: boolean, who = 'owner') =>
-        call(who, 'PUT', '/notebooks/1/sharing', { readers, link });
-    return { call, put };
+    const patch = (login: string, role: unknown, who = 'owner') =>
+        call(who, 'PATCH', '/notebooks/1/sharing', { login, role });
+    const link = (method: 'GET' | 'PUT' | 'DELETE', who = 'owner') =>
+        call(who, method, '/notebooks/1/public-link');
+    const readers = async () => (await call('owner', 'GET', '/notebooks/1/sharing')).body;
+    return { call, patch, link, readers };
 };
 
 test('private notebook is visible only to the first user', async () => {
@@ -68,38 +74,27 @@ test('private notebook is visible only to the first user', async () => {
     expect((await call('owner', 'GET', '/nothing')).status).toBe(404);
 });
 
-test('sharing replaces readers atomically and maps roles to access', async () => {
-    const { call, put } = setup();
+test('a patch changes only the named reader and maps roles to access', async () => {
+    const { call, patch, readers } = setup();
     await call('owner', 'GET', '/notebooks');
-    const saved = await put(
-        [
-            { login: 'ANNA_K', role: 'viewer' },
-            { login: 'anna_k', role: 'commenter' },
-            { login: 'OWNER', role: 'viewer' },
-        ],
-        false,
-    );
-    expect(sharingResponse(saved.body).success).toBe(true);
+    await patch('bob', 'viewer');
+    const saved = await patch('ANNA_K', 'commenter');
+    expect(readersResponse(saved.body).success).toBe(true);
     expect(saved.body).toEqual({
-        readers: [{ id: 2, login: 'anna_k', role: 'commenter' }],
-        link_token: null,
+        readers: [
+            { id: 3, login: 'bob', role: 'viewer' },
+            { id: 2, login: 'anna_k', role: 'commenter' },
+        ],
     });
+    expect((await patch('OWNER', 'viewer')).body).toEqual(saved.body);
 
-    expect(await put([{ login: 'ghost', role: 'viewer' }], true)).toMatchObject({
+    expect(await patch('ghost', 'viewer')).toMatchObject({
         status: 400,
         body: { code: 'unknown_login' },
     });
-    expect((await call('owner', 'GET', '/notebooks/1/sharing')).body).toEqual(saved.body);
-    expect((await put([{ login: 'bob', role: 'owner' }], false)).body.code).toBe(
-        'validation_error',
-    );
-    limited = true;
-    expect(await put([{ login: 'bob', role: 'viewer' }], false)).toMatchObject({
-        status: 429,
-        body: { code: 'rate_limited' },
-    });
-    limited = false;
-    expect((await put([], false, 'anna_k')).status).toBe(404);
+    expect((await patch('bob', 'owner')).body.code).toBe('validation_error');
+    expect(await readers()).toEqual(saved.body);
+    expect((await patch('bob', null, 'anna_k')).status).toBe(404);
 
     expect((await call('anna_k', 'GET', '/notebooks/1')).body.access).toEqual({
         is_owner: false,
@@ -108,46 +103,97 @@ test('sharing replaces readers atomically and maps roles to access', async () =>
         can_comment: true,
         can_clone: true,
     });
-    await put([{ login: 'anna_k', role: 'viewer' }], false);
+    await patch('anna_k', 'viewer');
     expect((await call('anna_k', 'GET', '/notebooks/1')).body.access).toMatchObject({
         can_comment: false,
         can_clone: true,
     });
+    await patch('Anna_K', null);
+    expect(await readers()).toEqual({ readers: [{ id: 3, login: 'bob', role: 'viewer' }] });
+    // повторный отзыв ничего не ломает
+    expect((await patch('anna_k', null)).status).toBe(200);
+    expect((await call('anna_k', 'GET', '/notebooks/1')).status).toBe(404);
+});
+
+test('identity limit leaves readers unchanged', async () => {
+    const { call, patch, readers } = setup();
+    await call('owner', 'GET', '/notebooks');
+    limited = true;
+    expect(await patch('bob', 'viewer')).toMatchObject({
+        status: 429,
+        body: { code: 'rate_limited' },
+    });
+    limited = false;
+    expect(await readers()).toEqual({ readers: [] });
 });
 
 test('public link is independent of readers and dies when removed', async () => {
-    const { call, put } = setup();
+    const { call, patch, link, readers } = setup();
     await call('owner', 'GET', '/notebooks');
-    const first = (await put([], true)).body.link_token as string;
+    expect((await link('GET')).body).toEqual({ link_token: null });
+    await patch('bob', 'viewer');
+    expect((await link('GET')).body).toEqual({ link_token: null });
+
+    const created = await link('PUT');
+    expect(createdLinkResponse(created.body).success).toBe(true);
+    const first = created.body.link_token as string;
     expect(first.length).toBeGreaterThanOrEqual(SHARE_TOKEN.min);
     expect(SHARE_TOKEN.pattern.test(first)).toBe(true);
-    expect((await put([], true)).body.link_token).toBe(first);
+    expect((await link('PUT')).body.link_token).toBe(first);
+    for (const role of ['commenter', null]) {
+        await patch('bob', role);
+        expect(publicLinkResponse((await link('GET')).body).success).toBe(true);
+        expect((await link('GET')).body.link_token).toBe(first);
+    }
 
     const meta = await call('bob', 'GET', `/shared/${first}`);
     expect(notebookResponse(meta.body).success).toBe(true);
     expect(Object.values(meta.body.access)).toEqual([false, false, false, false, false]);
     expect((await call('bob', 'GET', `/shared/${first}/content`)).status).toBe(200);
     expect((await call('bob', 'GET', '/notebooks/1')).status).toBe(404);
-    expect((await call('owner', 'GET', '/notebooks/1/sharing')).body.readers).toEqual([]);
+    expect(await readers()).toEqual({ readers: [] });
     expect((await call('owner', 'GET', `/shared/${first}`)).body.access.is_owner).toBe(true);
     expect((await call('', 'GET', `/shared/${first}`)).status).toBe(401);
+    for (const method of ['GET', 'PUT', 'DELETE'] as const)
+        expect((await link(method, 'bob')).status).toBe(404);
 
-    await put([], false);
+    expect((await link('DELETE')).status).toBe(204);
+    expect((await link('DELETE')).status).toBe(204);
     expect((await call('bob', 'GET', `/shared/${first}`)).status).toBe(404);
-    const second = (await put([], true)).body.link_token;
+    const second = (await link('PUT')).body.link_token;
     expect(second).not.toBe(first);
     expect((await call('bob', 'GET', `/shared/${first}/content`)).status).toBe(404);
 });
 
+test('a second tab does not bring revoked access back', async () => {
+    const { call, patch, link, readers } = setup();
+    await call('owner', 'GET', '/notebooks');
+    await patch('anna_k', 'commenter');
+    // первая вкладка отзывает, вторая со старым списком создаёт ссылку и зовёт другого
+    await patch('anna_k', null);
+    const token = (await link('PUT')).body.link_token as string;
+    await patch('bob', 'viewer');
+    expect((await readers()).readers.map((r: { login: string }) => r.login)).toEqual(['bob']);
+    expect((await call('anna_k', 'GET', `/shared/${token}`)).body.access.can_comment).toBe(false);
+});
+
+test('simultaneous changes are all kept', async () => {
+    const { call, patch, link, readers } = setup();
+    await call('owner', 'GET', '/notebooks');
+    await patch('anna_k', 'commenter');
+    await Promise.all([link('PUT'), patch('bob', 'viewer'), patch('anna_k', null)]);
+    expect((await readers()).readers.map((r: { login: string }) => r.login)).toEqual(['bob']);
+    expect((await link('GET')).body.link_token).not.toBeNull();
+});
+
 test('known readers are not searched again', async () => {
-    const { call, put } = setup();
+    const { call, patch } = setup();
     await call('owner', 'GET', '/notebooks/1');
-    const readers = [{ login: 'anna_k', role: 'viewer' }];
-    await put(readers, false);
     searches = 0;
-    await put(readers, true);
-    await put([...readers, { login: 'bob', role: 'commenter' }], true);
-    expect(searches).toBe(1);
+    await patch('anna_k', 'viewer');
+    await patch('anna_k', 'commenter');
+    await patch('bob', 'commenter');
+    expect(searches).toBe(2);
 });
 
 test('a malformed token is a validation error, an unknown one is not found', async () => {

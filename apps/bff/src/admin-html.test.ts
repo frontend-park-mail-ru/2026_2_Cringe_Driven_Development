@@ -14,6 +14,8 @@ const ACCESS: Record<string, () => Response> = {
 const accessCalls: string[] = [];
 let runtimeCalls = 0;
 let runtimeDown = false;
+/** Записи настроек доступа, дошедшие до Workspace */
+const writes: string[] = [];
 
 const META = {
     id: 1,
@@ -36,7 +38,8 @@ const SHARE = 'a'.repeat(22);
 const WORKSPACE: Record<string, unknown> = {
     '/workspace/notebooks/1': META,
     '/workspace/notebooks/1/content': CONTENT,
-    '/workspace/notebooks/1/sharing': { readers: [], link_token: SHARE },
+    '/workspace/notebooks/1/sharing': { readers: [] },
+    '/workspace/notebooks/1/public-link': { link_token: SHARE },
     [`/workspace/shared/${SHARE}`]: META,
     [`/workspace/shared/${SHARE}/content`]: CONTENT,
     '/workspace/runtime-sessions/active': { active_session: null },
@@ -44,7 +47,7 @@ const WORKSPACE: Record<string, unknown> = {
 
 const go = Bun.serve({
     port: 0,
-    fetch(req) {
+    async fetch(req) {
         const { pathname } = new URL(req.url);
         const token = req.headers.get('Authorization')?.replace('Bearer ', '') ?? '';
         if (pathname === '/oc/admin/access') {
@@ -59,6 +62,10 @@ const go = Bun.serve({
         if (pathname === '/workspace/runtime-sessions/active') {
             runtimeCalls += 1;
             if (runtimeDown) return new Response(null, { status: 503 });
+        }
+        if (/\/(sharing|public-link)$/.test(pathname) && req.method !== 'GET') {
+            writes.push(`${req.method} ${pathname} ${await req.text()}`.trim());
+            if (req.method === 'DELETE') return new Response(null, { status: 204 });
         }
         const workspace = WORKSPACE[pathname];
         if (workspace) return Response.json(workspace);
@@ -244,11 +251,43 @@ test('ответы, зависящие от прав доступа, не кеш
         await api(`/api/shared/get?token=${SHARE}`),
         await api('/api/notebooks/get?id=1'),
         await api('/api/sharing/get?notebookId=1'),
-        await api('/api/sharing/update', { notebookId: 1, readers: [], link: true }),
+        await api('/api/sharing/update', { notebookId: 1, login: 'anna_k', role: null }),
+        await api('/api/sharing/link/create', { notebookId: 1 }),
+        await api('/api/sharing/link/delete', { notebookId: 1 }),
     ]) {
         expect(res.status).toBe(200);
         expect(res.headers.get('Cache-Control')).toBe('no-store');
     }
+});
+
+test('настройки доступа собираются из читателей и ссылки', async () => {
+    const res = await api('/api/sharing/get?notebookId=1');
+    expect(await res.json()).toEqual({ readers: [], link_token: SHARE });
+});
+
+/** Запросы записи, дошедшие до Workspace за один вызов BFF, и ответ BFF */
+const sent = async (path: string, body: object) => {
+    writes.length = 0;
+    const res = await api(path, { notebookId: 1, ...body });
+    return { writes: [...writes], body: await res.json() };
+};
+
+test('каждая запись доступа уходит в Workspace одним запросом только о себе', async () => {
+    expect(await sent('/api/sharing/update', { login: 'anna_k', role: 'commenter' })).toEqual({
+        writes: ['PATCH /workspace/notebooks/1/sharing {"login":"anna_k","role":"commenter"}'],
+        body: { readers: [] },
+    });
+    expect(await sent('/api/sharing/update', { login: 'anna_k', role: null })).toMatchObject({
+        writes: ['PATCH /workspace/notebooks/1/sharing {"login":"anna_k","role":null}'],
+    });
+    expect(await sent('/api/sharing/link/create', {})).toEqual({
+        writes: ['PUT /workspace/notebooks/1/public-link'],
+        body: { link_token: SHARE },
+    });
+    expect(await sent('/api/sharing/link/delete', {})).toEqual({
+        writes: ['DELETE /workspace/notebooks/1/public-link'],
+        body: { link_token: null },
+    });
 });
 
 test('отказ в доступе тоже не кешируется', async () => {

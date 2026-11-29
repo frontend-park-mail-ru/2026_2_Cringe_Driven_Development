@@ -147,16 +147,26 @@ export interface NotebookReader {
     role: ShareRole;
 }
 
-/** Настройки доступа; `link_token` `null` — публичной ссылки нет. */
-export interface NotebookSharing {
+// Формы шеринга опережают spec/workspace: методы и пути — из описания backend#184, имена полей и
+// ответы выбраны фронтом. Сверить, когда спека появится в backend.
+
+/** Персональный доступ к блокноту: `GET` и `PATCH /notebooks/{id}/sharing`. */
+export interface NotebookReaders {
     readers: NotebookReader[];
+}
+
+/** Публичная ссылка блокнота; `link_token` `null` — ссылки нет. */
+export interface PublicLink {
     link_token: string | null;
 }
 
-/** Замена настроек целиком: `link` — должна ли существовать публичная ссылка. */
-export interface NotebookSharingInput {
-    readers: { login: string; role: ShareRole }[];
-    link: boolean;
+/** Настройки доступа для диалога: BFF собирает их из читателей и ссылки. */
+export interface NotebookSharing extends NotebookReaders, PublicLink {}
+
+/** Изменение доступа одного пользователя; `role` `null` — забрать доступ. */
+export interface NotebookReaderInput {
+    login: string;
+    role: ShareRole | null;
 }
 
 /** Блокнот. */
@@ -578,18 +588,35 @@ export type WorkspacePaths = {
     '/notebooks/{id}/sharing': {
         GET: {
             params: { path: Id };
-            responses: { 200: NotebookSharing } & Errors<
+            responses: { 200: NotebookReaders } & Errors<
                 400 | 401 | 403 | 404 | 500 | 503 | 504,
                 Error
             >;
         };
-        PUT: {
+        PATCH: {
             params: { path: Id };
-            body: Json<NotebookSharingInput>;
-            responses: { 200: NotebookSharing } & Errors<
+            body: Json<NotebookReaderInput>;
+            responses: { 200: NotebookReaders } & Errors<
                 400 | 401 | 403 | 404 | 500 | 503 | 504,
                 Error
             >;
+        };
+    };
+    '/notebooks/{id}/public-link': {
+        GET: {
+            params: { path: Id };
+            responses: { 200: PublicLink } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
+        };
+        PUT: {
+            params: { path: Id };
+            responses: { 200: { link_token: string } } & Errors<
+                400 | 401 | 403 | 404 | 500 | 503 | 504,
+                Error
+            >;
+        };
+        DELETE: {
+            params: { path: Id };
+            responses: { 204: undefined } & Errors<400 | 401 | 403 | 404 | 500 | 503 | 504, Error>;
         };
     };
     '/shared/{token}': {
