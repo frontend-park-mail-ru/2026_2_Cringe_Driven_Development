@@ -1,5 +1,5 @@
 // HTML админки OnlineConf (frontend#316): роль проверяется до выдачи HTML. Go — локальная заглушка.
-import { upstream } from './test/upstream.ts';
+import { listenTestApp, upstream } from './test/upstream.ts';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 
 import { createBff } from './bff.ts';
@@ -43,8 +43,7 @@ afterEach(() => {
 const ADMIN_HTML = '<!doctype html><html><body><div id="onlineconf-admin"></div></body></html>';
 const PRODUCT_HTML =
     '<!doctype html><html><body><script id="bootstrap" type="application/json"></script></body></html>';
-// через Bun.serve: HEAD без тела отдаёт сервер, как на проде
-const bff = Bun.serve({ port: 0, ...createBff(PRODUCT_HTML, new Map(), ADMIN_HTML) });
+const bff = await listenTestApp(createBff(PRODUCT_HTML, new Map(), ADMIN_HTML));
 const ADMIN_PATHS = ['/onlineconf', '/onlineconf/', '/onlineconf/keys'];
 
 const cookies: Record<string, string> = {};
@@ -61,7 +60,7 @@ beforeAll(async () => {
     }
 });
 afterAll(() => {
-    void bff.stop(true);
+    void bff.stop();
 });
 
 const open = (path: string, session?: string, method = 'GET'): Promise<Response> =>

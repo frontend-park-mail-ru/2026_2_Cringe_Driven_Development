@@ -1,4 +1,4 @@
-import { ORIGIN, upstream } from '../test/upstream.ts';
+import { listenTestApp, ORIGIN, upstream } from '../test/upstream.ts';
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 
 import { createApp } from '../app.ts';
@@ -42,10 +42,7 @@ const quota = {
     source: 'filesystem',
 };
 
-const bff = Bun.serve({
-    port: 0,
-    ...createApp({ template: '', publicFiles: new Map() }),
-});
+const bff = await listenTestApp(createApp({ template: '', publicFiles: new Map() }));
 const auth = await cookie();
 let calls: { method: string; url: URL; headers: Headers; body: Uint8Array }[] = [];
 let answer: () => Response | Promise<Response>;
@@ -67,7 +64,7 @@ beforeEach(() => {
         return answer();
     };
 });
-afterAll(() => bff.stop(true));
+afterAll(() => bff.stop());
 
 const post = (path: string, body: string | FormData, headers: Record<string, string> = {}) =>
     fetch(new URL(`/api/runtime/files/${path}`, bff.url), {

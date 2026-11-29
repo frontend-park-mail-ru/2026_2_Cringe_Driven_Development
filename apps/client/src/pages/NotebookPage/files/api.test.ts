@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { WorkspaceTransfer } from '@cdd/schemas/types';
 import { CHUNK_BYTES, MAX_FILE_BYTES } from '@cdd/schemas/validate';
 import { BffError } from '@api/bff';
-import { uploadWorkspaceFile } from './api';
+import { isUnconfirmed, uploadWorkspaceFile } from './api';
 
 function fixture(size: number) {
     const ranges: [number, number][] = [];
@@ -118,4 +118,39 @@ test('отмена до ответа upload_begin освобождает пер�
     await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
     expect(sent).toEqual([]);
     expect(finalised).toEqual(['cancel']);
+});
+
+test('отмена после потерянных ответов повторяет upload_begin с тем же ID', async () => {
+    const { file, files, initial, sent, finalised } = fixture(CHUNK_BYTES);
+    const controller = new AbortController();
+    const operations: string[] = [];
+    const firstResponse = Promise.withResolvers<WorkspaceTransfer>();
+    files.beginUpload = async (_path, _size, operationId) => {
+        operations.push(operationId);
+        if (operations.length === 1) return firstResponse.promise;
+        if (operations.length === 2) throw new BffError('network', 'Ответ снова потерян');
+        return initial;
+    };
+
+    const upload = uploadWorkspaceFile(files, file, 'archive.zip', controller.signal, () => {});
+    controller.abort();
+    firstResponse.reject(new BffError('network', 'Ответ потерян'));
+
+    await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    expect(operations).toHaveLength(3);
+    expect(new Set(operations).size).toBe(1);
+    expect(sent).toEqual([]);
+    expect(finalised).toEqual(['cancel']);
+});
+
+test('явный operation_outcome_unknown позволяет начать скачивание с новым ID', () => {
+    expect(isUnconfirmed(new BffError('network', 'Ответ потерян'))).toBe(true);
+    expect(
+        isUnconfirmed(
+            new BffError('http', 'Агент сообщил неизвестный результат', {
+                status: 409,
+                appCode: 'operation_outcome_unknown',
+            }),
+        ),
+    ).toBe(false);
 });

@@ -1,7 +1,7 @@
 import type { ApiError } from './errors.ts';
 
-/** Сервер Bun, который принял запрос. */
-export type Server = Bun.Server<undefined>;
+/** Управление простоем HTTP-запроса. */
+export type Server = { timeout(req: Request, seconds: number): void };
 
 /**
  * Обёртка обработчика: одна строка access-лога JSON в stdout на запрос — `time`, `method`, `path`,

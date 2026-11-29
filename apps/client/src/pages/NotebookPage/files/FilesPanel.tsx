@@ -1,4 +1,5 @@
 import {
+    useCallback,
     createPortal,
     useEffect,
     useMemo,
@@ -365,8 +366,22 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
     const [deleting, setDeleting] = useState(false);
     const [renameDialog, setRenameDialog] = useState(false);
     const input = useRef<HTMLInputElement>(null);
-    const transfers = useTransfers(sessionId, files, lifetime.signal, open);
-    const catalog = useCatalog(files, paths, open, lifetime.signal, transfers.reportTransferError);
+    const transfers = useTransfers(sessionId, files, lifetime.signal);
+    const removeDirectory = useCallback(
+        (path: string) =>
+            setPaths((current) =>
+                current.includes(path) ? excludeBranch(current, path) : current,
+            ),
+        [],
+    );
+    const catalog = useCatalog(
+        files,
+        paths,
+        open,
+        lifetime.signal,
+        transfers.reportTransferError,
+        removeDirectory,
+    );
     const root = catalog.pages.get('');
     const rootError = catalog.errors.get('');
     const canUpload = Boolean(root && !rootError && !transfers.pending);

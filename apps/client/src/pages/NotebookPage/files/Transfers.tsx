@@ -7,6 +7,7 @@ import { Button } from '@components/Button/Button';
 import { Input } from '@components/Input/Input';
 import { Modal } from '@components/Modal/Modal';
 import {
+    confirmTransfer,
     fileErrorCode,
     fileErrorMessage,
     fileErrorText,
@@ -45,25 +46,20 @@ const UPLOAD_FAILED = 'Не удалось загрузить файл.';
  * @param sessionId окружение
  * @param files маршруты окружения
  * @param lifetime сигнал остановки файловых операций
- * @param open панель открыта
  */
-export function useTransfers(
-    sessionId: string,
-    files: WorkspaceFiles,
-    lifetime: AbortSignal,
-    open: boolean,
-) {
+export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime: AbortSignal) {
     const [uploads, setUploads] = useState<Upload[]>([]);
     const [downloads, setDownloads] = useState<Download[]>([]);
     const [notice, setNotice] = useState('');
     const [oversized, setOversized] = useState<File | null>(null);
     const running = useRef(new Map<string, AbortController>());
     const startingDownloads = useRef(new Set<string>());
+    const activeDownloadIds = useRef(new Set<string>());
     const downloadAttempts = useRef(new Map<string, string>());
     const pending = uploads.some(({ state }) => state === 'queued' || state === 'active');
 
     useEffect(() => {
-        if (!open || running.current.size || lifetime.aborted) return;
+        if (running.current.size || lifetime.aborted) return;
         const upload = uploads.find(({ state }) => state === 'queued');
         if (!upload) return;
         const controller = new AbortController();
@@ -101,7 +97,7 @@ export function useTransfers(
                 patch({ state: conflict ? 'conflict' : 'failed', error: message });
                 showSnackbar(message);
             });
-    }, [files, lifetime, open, uploads]);
+    }, [files, lifetime, uploads]);
 
     useEffect(() => {
         if (!pending) return;
@@ -122,10 +118,14 @@ export function useTransfers(
                     try {
                         const dto = await files.transfer(id, lifetime);
                         if (lifetime.aborted) return;
+                        if (dto.state === 'completed' || dto.state === 'cancelled') {
+                            activeDownloadIds.current.delete(id);
+                            setDownloads((current) =>
+                                current.filter((row) => row.id !== id || row.error),
+                            );
+                            return;
+                        }
                         setDownloads((current) => {
-                            if (dto.state === 'completed' || dto.state === 'cancelled') {
-                                return current.filter((row) => row.id !== id || row.error);
-                            }
                             return current.map((row) =>
                                 row.id === id && !row.error
                                     ? {
@@ -207,6 +207,7 @@ export function useTransfers(
             downloadAttempts.current.delete(entry.path);
             lifetime.throwIfAborted();
             if (dto.state !== 'active') throw new Error(DOWNLOAD_FAILED);
+            activeDownloadIds.current.add(dto.transfer_id);
             setDownloads((current) => [
                 ...current,
                 {
@@ -230,17 +231,35 @@ export function useTransfers(
             startingDownloads.current.delete(entry.path);
         }
     };
-    const reportTransferError = useCallback((event: WorkspaceEvent) => {
-        setDownloads((current) =>
-            current.map((row) =>
-                row.id === event.transfer_id
-                    ? { ...row, error: fileErrorMessage(event.code, DOWNLOAD_FAILED) }
-                    : row,
-            ),
-        );
-    }, []);
-    const dismissDownload = (id: string) =>
+    const reportTransferError = useCallback(
+        (event: WorkspaceEvent) => {
+            const id = event.transfer_id;
+            if (!id || !activeDownloadIds.current.has(id)) return;
+            setDownloads((current) =>
+                current.map((row) =>
+                    row.id === id
+                        ? { ...row, error: fileErrorMessage(event.code, DOWNLOAD_FAILED) }
+                        : row,
+                ),
+            );
+            if (event.code === 'file_changed') {
+                activeDownloadIds.current.delete(id);
+                void confirmTransfer(() => files.cancel(id), lifetime).catch((cause: unknown) => {
+                    if (
+                        lifetime.aborted ||
+                        ['not_found', 'workspace_closed'].includes(fileErrorCode(cause) ?? '')
+                    )
+                        return;
+                    setNotice(fileErrorText(cause, 'Не удалось освободить скачивание.'));
+                });
+            }
+        },
+        [files, lifetime],
+    );
+    const dismissDownload = (id: string) => {
+        activeDownloadIds.current.delete(id);
         setDownloads((current) => current.filter((row) => row.id !== id));
+    };
     const cancelDownload = async (id: string) => {
         try {
             await files.cancel(id);

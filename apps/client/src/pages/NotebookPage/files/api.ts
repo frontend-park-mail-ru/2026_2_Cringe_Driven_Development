@@ -51,27 +51,45 @@ export const fileErrorMessage = (code: string | undefined, fallback: string): st
 export function workspaceFiles(sessionId: string) {
     const socket = { sessionId, socketId: crypto.randomUUID() };
     const opening = new Set<Promise<unknown>>();
-    const withSocket = <T>(request: Promise<T>): Promise<T> => {
+    let watching = false;
+    let closing = Promise.resolve();
+    const withSocket = <T>(call: () => Promise<T>): Promise<T> => {
+        const request = closing.then(call);
         opening.add(request);
         return request.finally(() => opening.delete(request));
     };
+    const close = () => {
+        watching = false;
+        const pending = [...opening];
+        const result = closing.then(async () => {
+            await Promise.allSettled(pending);
+            await api('POST', '/api/runtime/files/close', {
+                contentType: 'application/json',
+                body: socket,
+            });
+        });
+        closing = result.catch(() => undefined);
+        return result;
+    };
     return {
         list: (path: string, signal: AbortSignal, cursor?: string) =>
-            withSocket(
+            withSocket(() =>
                 api('POST', '/api/runtime/files/list', {
                     contentType: 'application/json',
                     body: { ...socket, path, cursor },
                     init: { signal },
                 }),
             ),
-        subscribe: (paths: string[], signal: AbortSignal) =>
-            withSocket(
+        subscribe: (paths: string[], signal: AbortSignal) => {
+            watching = true;
+            return withSocket(() =>
                 api('POST', '/api/runtime/files/subscribe', {
                     contentType: 'application/json',
                     body: { ...socket, paths },
                     init: { signal },
                 }),
-            ),
+            );
+        },
         unsubscribe: (paths: string[]) =>
             api('POST', '/api/runtime/files/unsubscribe', {
                 contentType: 'application/json',
@@ -83,15 +101,9 @@ export function workspaceFiles(sessionId: string) {
                 body: { ...socket, after },
                 init: { signal },
             }),
-        close: async () => {
-            await Promise.allSettled(opening);
-            await api('POST', '/api/runtime/files/close', {
-                contentType: 'application/json',
-                body: socket,
-            });
-        },
+        close,
         delete: (path: string, version: string, recursive: boolean, signal: AbortSignal) =>
-            withSocket(
+            withSocket(() =>
                 api('POST', '/api/runtime/files/delete', {
                     contentType: 'application/json',
                     body: { ...socket, path, version, recursive, operationId: crypto.randomUUID() },
@@ -99,7 +111,7 @@ export function workspaceFiles(sessionId: string) {
                 }),
             ),
         beginDownload: (path: string, operationId: string, signal: AbortSignal) =>
-            withSocket(
+            withSocket(() =>
                 retryTransport(
                     () =>
                         api('POST', '/api/runtime/files/download-begin', {
@@ -111,7 +123,7 @@ export function workspaceFiles(sessionId: string) {
                 ),
             ),
         beginUpload: (path: string, size: number, operationId: string, signal: AbortSignal) =>
-            withSocket(
+            withSocket(() =>
                 retryTransport(
                     () =>
                         api('POST', '/api/runtime/files/upload-begin', {
@@ -121,7 +133,9 @@ export function workspaceFiles(sessionId: string) {
                         }),
                     signal,
                 ),
-            ),
+            ).finally(() => {
+                if (!watching) void close().catch(() => undefined);
+            }),
         chunk: (transferId: string, offset: number, chunk: File, signal: AbortSignal) =>
             api('POST', '/api/runtime/files/chunk', {
                 contentType: 'multipart/form-data',
@@ -159,8 +173,7 @@ export const isUnconfirmed = (error: unknown): boolean =>
     error instanceof BffError &&
     (error.kind === 'network' ||
         error.kind === 'protocol' ||
-        (error.status !== undefined && error.status >= 500) ||
-        error.appCode === 'operation_outcome_unknown');
+        (error.status !== undefined && error.status >= 500));
 
 async function retryTransport<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
     try {
@@ -171,6 +184,26 @@ async function retryTransport<T>(call: () => Promise<T>, signal: AbortSignal): P
         await new Promise<void>((resolve) => setTimeout(resolve, 350));
         signal.throwIfAborted();
         return await call();
+    }
+}
+
+/**
+ * Подтверждает отмену или повторяет её после восстановления связи.
+ * @param call идемпотентная операция
+ * @param lifetime сигнал завершения сессии
+ */
+export async function confirmTransfer<T>(
+    call: () => Promise<T>,
+    lifetime: AbortSignal,
+): Promise<T> {
+    while (true) {
+        lifetime.throwIfAborted();
+        try {
+            return await call();
+        } catch (cause) {
+            if (!isUnconfirmed(cause)) throw cause;
+            await new Promise<void>((resolve) => setTimeout(resolve, 1500));
+        }
     }
 }
 
@@ -197,8 +230,12 @@ export async function uploadWorkspaceFile(
 ): Promise<void> {
     signal.throwIfAborted();
     // Дождаться ID, даже если пользователь отменил загрузку до ответа upload_begin.
-    const upload = await files
-        .beginUpload(path, file.size, operationId, lifetime)
+    const begin = () => files.beginUpload(path, file.size, operationId, lifetime);
+    const upload = await begin()
+        .catch((error: unknown) => {
+            if (signal.aborted && isUnconfirmed(error)) return confirmTransfer(begin, lifetime);
+            throw error;
+        })
         .catch((error: unknown) => {
             if (!isUnconfirmed(error)) onBeginSettled();
             throw error;
@@ -226,9 +263,10 @@ export async function uploadWorkspaceFile(
         const committed = await retryTransport(() => files.commit(id, signal), signal);
         if (committed.state !== 'completed') throw new Error('Передача не завершена');
     } catch (error) {
-        const outcome: WorkspaceTransfer | undefined = await files
-            .cancel(id)
-            .catch(() => undefined);
+        const cancel = () => files.cancel(id);
+        const outcome: WorkspaceTransfer | undefined = await (
+            signal.aborted ? confirmTransfer(cancel, lifetime) : cancel()
+        ).catch(() => undefined);
         if (outcome?.state !== 'completed') throw error;
     }
 }
