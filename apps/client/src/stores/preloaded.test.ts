@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { setPreloadedSettings, takePreloadedSettings } from './preloaded';
 
 const user = { id: 1, login: 'a', avatar_url: null, has_2fa: false };
-const settings = { notebook_max_cells: 3, notebook_run_all: false };
+const settings = { flags: {}, configs: {}, notebook_max_cells: 3, notebook_run_all: false };
 
 test('OnlineConf snapshot is taken once, only for the initial session and address', () => {
     setPreloadedSettings(settings, user, '/notebooks/1');

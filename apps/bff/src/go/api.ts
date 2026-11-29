@@ -21,7 +21,7 @@ import type {
     OnlineConfCreate,
     OnlineConfEvaluation,
     OnlineConfList,
-    OnlineConfMe,
+    OnlineConfProductSettings,
     OnlineConfPaths,
     OnlineConfUpdate,
     OnlineConfUser,
@@ -170,7 +170,7 @@ export type Go = {
     resolveOnlineConfUser(
         query: OnlineConfPaths['/admin/users/resolve']['GET']['params']['query'],
     ): Promise<OnlineConfUser>;
-    getOnlineConfMe(): Promise<OnlineConfMe>;
+    getOnlineConfMe(): Promise<OnlineConfProductSettings>;
 };
 
 /**

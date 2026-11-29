@@ -627,6 +627,20 @@ const onlineConfScope = oneOf(ONLINECONF_SCOPES);
 const onlineConfType = oneOf(['config', 'flag']);
 /** Полное имя ключа OnlineConf: начинается со scope и точки. */
 const onlineConfName = string({ max: 256, pattern: /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/ });
+
+/** Словарь решений флагов OnlineConf по произвольному полному имени. */
+export const onlineConfFlags: Check<Record<string, boolean>> = (value, path, issues) => {
+    const entries = record(value, path, issues);
+    if (entries === INVALID) return INVALID;
+    const flags: [string, boolean][] = [];
+    for (const [name, enabled] of Object.entries(entries)) {
+        const decision = boolean(enabled, [...path, name], issues);
+        if (decision === INVALID) return INVALID;
+        flags.push([name, decision]);
+    }
+    return Object.fromEntries(flags);
+};
+
 /** ID пользователей флага: до 1000 положительных целых. */
 const userIds = array(int({ min: 1 }), { max: 1000 });
 /** Пользователь Identity в ответах OnlineConf. */

@@ -767,11 +767,26 @@ export type WorkspacePaths = {
 /** Scope ключа OnlineConf. */
 export type OnlineConfScope = 'frontend' | 'bff' | 'identity' | 'workspace';
 
+/** Решения флагов и значения JSON для текущего пользователя, по полному имени ключа. */
+export type OnlineConfValues = {
+    flags: Record<string, boolean>;
+    configs: Record<string, unknown>;
+};
+
 /**
  * Публичные настройки продукта для пользователя сессии (`ProductSettings`, backend#158): лимит
  * ячеек и решение флага «Запустить всё»; оба поля обязательны.
  */
-export type OnlineConfMe = { notebook_max_cells: number; notebook_run_all: boolean };
+export type OnlineConfNotebookSettings = { notebook_max_cells: number; notebook_run_all: boolean };
+
+/** Настройки из BFF для браузера: клиентские ключи и вычисленные ограничения блокнота. */
+export type OnlineConfMe = OnlineConfValues & OnlineConfNotebookSettings;
+
+/** Ответ OnlineConf для BFF: словари разделены по назначению, ограничения вычислены сервисом. */
+export type OnlineConfProductSettings = OnlineConfNotebookSettings & {
+    frontend?: OnlineConfValues;
+    bff?: OnlineConfValues;
+};
 
 /** Пользователь в карточке OnlineConf: ID и логин, подтверждённые Identity. */
 export interface OnlineConfUser {
@@ -916,5 +931,7 @@ export type OnlineConfPaths = {
             responses: { 200: OnlineConfUser } & OnlineConfErrors<400 | 404>;
         };
     };
-    '/api/v1/onlineconf/me': { GET: { responses: { 200: OnlineConfMe } & OnlineConfErrors } };
+    '/api/v1/onlineconf/me': {
+        GET: { responses: { 200: OnlineConfProductSettings } & OnlineConfErrors };
+    };
 };

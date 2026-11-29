@@ -4,6 +4,7 @@
     "type": "module",
     "exports": {
         "./inputs": "./src/inputs.ts",
+        "./onlineconf": "./src/onlineconf.ts",
         "./types": "./src/types.ts",
         "./validate": "./src/validate.ts"
     },
