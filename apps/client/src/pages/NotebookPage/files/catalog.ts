@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from '@cdd-team/react';
 import { isBffError } from '@api/bff';
-import type { WorkspaceDirectory, WorkspaceEvent, WorkspaceQuota } from '@cdd/schemas/types';
+import type { WorkspaceDirectory, WorkspaceEvent } from '@cdd/schemas/types';
 import { fileErrorCode, fileErrorText, type WorkspaceFiles } from './api';
 
 const LIST_FAILED = 'Не удалось получить список файлов.';
-
 const parent = (name?: string) => name?.split('/').slice(0, -1).join('/');
 
 function affectsDirectory(event: WorkspaceEvent, path: string): boolean {
@@ -19,21 +18,21 @@ function affectsDirectory(event: WorkspaceEvent, path: string): boolean {
 }
 
 /**
- * Загружает каталог и обновляет его по событиям окружения.
+ * Загружает корень и раскрытые папки, обновляет дерево по событиям окружения.
  * @param files маршруты окружения
- * @param path относительный путь каталога
+ * @param paths относительные пути от корня, корень первым
  * @param active панель открыта
  * @param lifetime сигнал остановки файловых операций
  */
 export function useCatalog(
     files: WorkspaceFiles,
-    path: string,
+    paths: string[],
     active: boolean,
     lifetime: AbortSignal,
 ) {
-    const [page, setPage] = useState<WorkspaceDirectory | null>(null);
-    const [error, setError] = useState('');
-    const [updating, setUpdating] = useState(false);
+    const [pages, setPages] = useState(new Map<string, WorkspaceDirectory>());
+    const [errors, setErrors] = useState(new Map<string, string>());
+    const [updating, setUpdating] = useState(new Set<string>());
     const [attempt, setAttempt] = useState(0);
     const [watcher, setWatcher] = useState<AbortSignal | null>(null);
     const enqueue = useMemo(() => {
@@ -48,24 +47,69 @@ export function useCatalog(
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, lifetime]);
         setWatcher(signal);
-        setError('');
-        setUpdating(false);
+        setErrors(new Map());
+        setUpdating(new Set());
 
-        const setQuota = (quota: WorkspaceQuota) => {
-            setPage((current) => (current?.path === path ? { ...current, quota } : current));
+        const fail = (path: string, cause: unknown) => {
+            const tooMany = isBffError(cause) && cause.status === 429;
+            const message = tooMany
+                ? 'Файлы открыты в слишком многих вкладках.'
+                : fileErrorText(cause, LIST_FAILED);
+            setErrors((current) => new Map(current).set(path, message));
         };
-        const list = async () => {
-            const next = await files.list(path, signal);
-            signal.throwIfAborted();
-            setPage(next);
-            setError('');
+        const list = async (path: string, preservePages = false) => {
+            try {
+                const next = await files.list(path, signal);
+                signal.throwIfAborted();
+                setPages((current) => {
+                    const previous = current.get(path);
+                    const sameFirstPage =
+                        previous &&
+                        next.items.every(
+                            (entry, index) =>
+                                entry.version === previous.items[index]?.version &&
+                                entry.path === previous.items[index]?.path,
+                        );
+                    const keepLoaded =
+                        preservePages &&
+                        next.next_cursor &&
+                        previous &&
+                        previous.items.length > next.items.length &&
+                        previous.seq === next.seq &&
+                        sameFirstPage;
+                    return new Map(current).set(
+                        path,
+                        keepLoaded ? { ...previous, quota: next.quota } : next,
+                    );
+                });
+                setErrors((current) => {
+                    if (!current.has(path)) return current;
+                    const remaining = new Map(current);
+                    remaining.delete(path);
+                    return remaining;
+                });
+            } catch (cause) {
+                signal.throwIfAborted();
+                fail(path, cause);
+            }
         };
-
+        const watch = async () => {
+            const { seq } = await files.subscribe([''], signal);
+            for (const path of paths.slice(1)) {
+                try {
+                    await files.subscribe([path], signal);
+                } catch (cause) {
+                    signal.throwIfAborted();
+                    fail(path, cause);
+                }
+            }
+            return seq;
+        };
         const run = async () => {
             try {
                 if (signal.aborted) return;
-                let { seq } = await files.subscribe([path], signal);
-                await list();
+                let seq = await watch();
+                await Promise.all(paths.map((path) => list(path, true)));
                 while (!signal.aborted) {
                     const started = Date.now();
                     let events;
@@ -74,68 +118,78 @@ export function useCatalog(
                     } catch (cause) {
                         signal.throwIfAborted();
                         if (fileErrorCode(cause) !== 'resync_required') throw cause;
-                        ({ seq } = await files.subscribe([path], signal));
-                        await list();
+                        seq = await watch();
+                        await Promise.all(paths.map((path) => list(path)));
                         continue;
                     }
                     signal.throwIfAborted();
                     seq = events.seq;
                     const quota = events.events.findLast((event) => event.quota)?.quota;
-                    if (quota) setQuota(quota);
+                    if (quota) {
+                        setPages((current) => {
+                            const root = current.get('');
+                            return root ? new Map(current).set('', { ...root, quota }) : current;
+                        });
+                    }
                     if (events.events.some((event) => event.type === 'workspace_closed')) {
-                        setPage(null);
-                        setError('Окружение завершено.');
+                        setPages(new Map());
+                        setErrors(new Map([['', 'Окружение завершено.']]));
                         return;
                     }
-                    if (events.events.some((event) => affectsDirectory(event, path))) {
-                        await list();
-                    }
+                    const changed = paths.filter((path) =>
+                        events.events.some((event) => affectsDirectory(event, path)),
+                    );
+                    await Promise.all(changed.map((path) => list(path)));
                     const delay = 500 - (Date.now() - started);
                     if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay));
                 }
             } catch (cause) {
-                if (signal.aborted) return;
-                setPage(null);
-                const tooMany = isBffError(cause) && cause.status === 429;
-                setError(
-                    tooMany
-                        ? 'Файлы открыты в слишком многих вкладках.'
-                        : fileErrorText(cause, LIST_FAILED),
-                );
+                if (!signal.aborted) fail('', cause);
             }
         };
 
-        // Перестройка подписки не должна обогнать отписку от прошлого каталога.
         enqueue(run);
         return () => {
             controller.abort();
             enqueue(async () => {
-                if (!lifetime.aborted) await files.unsubscribe([path]).catch(() => undefined);
+                if (!lifetime.aborted) await files.unsubscribe(paths).catch(() => undefined);
             });
         };
-    }, [files, path, active, attempt, lifetime, enqueue]);
+    }, [files, paths, active, attempt, lifetime, enqueue]);
 
     const refresh = () => setAttempt((value) => value + 1);
-    const loadMore = async () => {
-        const signal = watcher;
-        if (!signal || signal.aborted || updating || page?.path !== path || !page.next_cursor)
-            return;
-        setUpdating(true);
+    const loadMore = async (path: string) => {
+        const page = pages.get(path);
+        if (!watcher || watcher.aborted || updating.has(path) || !page?.next_cursor) return;
+        setUpdating((current) => new Set(current).add(path));
         try {
-            const next = await files.list(path, signal, page.next_cursor);
-            if (!signal.aborted) {
-                setPage((current) =>
-                    current === page ? { ...next, items: [...page.items, ...next.items] } : current,
+            const next = await files.list(path, watcher, page.next_cursor);
+            if (!watcher.aborted) {
+                setPages((current) =>
+                    current.get(path) === page
+                        ? new Map(current).set(path, {
+                              ...next,
+                              items: [...page.items, ...next.items],
+                          })
+                        : current,
                 );
             }
         } catch (cause) {
-            if (signal.aborted) return;
+            if (watcher.aborted) return;
             if (fileErrorCode(cause) === 'resync_required') refresh();
-            else setError(fileErrorText(cause, LIST_FAILED));
+            else
+                setErrors((current) =>
+                    new Map(current).set(path, fileErrorText(cause, LIST_FAILED)),
+                );
         } finally {
-            if (!signal.aborted) setUpdating(false);
+            if (!watcher.aborted) {
+                setUpdating((current) => new Set([...current].filter((value) => value !== path)));
+            }
         }
     };
 
-    return { page: page?.path === path ? page : null, error, updating, refresh, loadMore };
+    return { pages, errors, updating, refresh, loadMore };
 }
+
+/** Снимок дерева и операции чтения каталога. */
+export type FilesCatalog = ReturnType<typeof useCatalog>;

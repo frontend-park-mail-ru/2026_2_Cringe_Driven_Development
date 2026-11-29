@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from '@cdd-team/react';
 import type { WorkspaceEntry } from '@cdd/schemas/types';
 import { MAX_FILE_BYTES } from '@cdd/schemas/validate';
 import { showSnackbar } from '@stores/snackbar';
+import { Icon } from '@components/Icon/Icon';
+import { IconButton } from '@components/IconButton/IconButton';
 import { Button } from '@components/Button/Button';
 import { Input } from '@components/Input/Input';
 import { Modal } from '@components/Modal/Modal';
@@ -18,7 +20,14 @@ type Upload = {
     error?: string;
 };
 
-type Download = { id: string; name: string; offset: number; size: number; error?: string };
+type Download = {
+    id: string;
+    dir: string;
+    name: string;
+    offset: number;
+    size: number;
+    error?: string;
+};
 
 const DOWNLOAD_FAILED = 'Не удалось скачать файл.';
 const UPLOAD_FAILED = 'Не удалось загрузить файл.';
@@ -33,6 +42,7 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
     const [uploads, setUploads] = useState<Upload[]>([]);
     const [downloads, setDownloads] = useState<Download[]>([]);
     const [notice, setNotice] = useState('');
+    const [oversized, setOversized] = useState<File | null>(null);
     const running = useRef(new Map<string, AbortController>());
     const startingDownloads = useRef(new Set<string>());
     const pending = uploads.some(({ state }) => state === 'queued' || state === 'active');
@@ -132,11 +142,8 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
             offset: 0,
         }));
         const allowed = rows.filter(({ file }) => file.size <= MAX_FILE_BYTES);
-        setNotice(
-            allowed.length < rows.length
-                ? 'Файл слишком большой. Допустимый размер — до 3 ГиБ.'
-                : '',
-        );
+        setOversized(rows.find(({ file }) => file.size > MAX_FILE_BYTES)?.file ?? null);
+        setNotice('');
         setUploads((current) => [...current, ...allowed]);
     };
     const cancelUpload = (id: string) => {
@@ -172,7 +179,13 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
             if (dto.state !== 'active') throw new Error(DOWNLOAD_FAILED);
             setDownloads((current) => [
                 ...current,
-                { id: dto.transfer_id, name: entry.name, size: dto.size_bytes, offset: dto.offset },
+                {
+                    id: dto.transfer_id,
+                    dir: entry.path.split('/').slice(0, -1).join('/'),
+                    name: entry.name,
+                    size: dto.size_bytes,
+                    offset: dto.offset,
+                },
             ]);
             const link = document.createElement('a');
             link.href = `/api/runtime-sessions/${sessionId}/files/downloads/${dto.transfer_id}`;
@@ -204,6 +217,7 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
         downloads,
         pending,
         notice,
+        oversized,
         add,
         cancelUpload,
         retryUpload,
@@ -212,25 +226,11 @@ export function useTransfers(sessionId: string, files: WorkspaceFiles, lifetime:
     };
 }
 
-type Transfers = ReturnType<typeof useTransfers>;
+/** Снимок и операции передач файлов. */
+export type Transfers = ReturnType<typeof useTransfers>;
 
 function progress(offset: number, size: number): number {
     return size === 0 ? 0 : Math.min(99, Math.floor((offset / size) * 100));
-}
-
-function Progress({ label, value }: { label: string; value: number }) {
-    return (
-        <div className={styles.progress}>
-            <progress
-                key="bar"
-                className={styles.track}
-                max={100}
-                value={value}
-                aria-label={label}
-            />
-            <span key="percent">{value}%</span>
-        </div>
-    );
 }
 
 function RenameUpload({
@@ -287,88 +287,115 @@ function RenameUpload({
     );
 }
 
-/** Список операций с прогрессом, отменой и разрешением конфликтов имён. */
+function TransferRow({
+    name,
+    value,
+    status,
+    error,
+    action,
+    onCancel,
+}: {
+    name: string;
+    value?: number;
+    status?: string;
+    error?: string;
+    action?: { title: string; run: () => void };
+    onCancel: () => void;
+}) {
+    return (
+        <li className={styles.transfer}>
+            <div key="row" className={styles.entry}>
+                <Icon key="icon" name="file" />
+                <span key="name" className={styles.name} title={name}>
+                    {name}
+                </span>
+                {status && (
+                    <span key="status" className={error ? styles.error : styles.size} title={error}>
+                        {status}
+                    </span>
+                )}
+                {value !== undefined && (
+                    <span key="percent" className={styles.size}>
+                        {value} %
+                    </span>
+                )}
+                <div key="controls" className={styles.entryActions}>
+                    <IconButton
+                        icon="close"
+                        label={error ? `Убрать ${name}` : `Отменить передачу ${name}`}
+                        onClick={onCancel}
+                        className={styles.rowButton}
+                    />
+                </div>
+            </div>
+            {value !== undefined && (
+                <progress
+                    key="bar"
+                    aria-label={`Передача: ${name}`}
+                    max={100}
+                    value={value}
+                    className={styles.track}
+                />
+            )}
+            {action && (
+                <Button key="action" variant="secondary" onClick={action.run}>
+                    {action.title}
+                </Button>
+            )}
+        </li>
+    );
+}
+
+/** Строки передач в текущей папке. Операции со скрытыми папками видны в корне. */
 export function TransferRows({
     transfers,
+    directory,
+    expanded,
     onDialogChange,
 }: {
     transfers: Transfers;
+    directory: string;
+    expanded: string[];
     onDialogChange: (open: boolean) => void;
 }) {
     const [renaming, setRenaming] = useState<string | null>(null);
     const conflict = transfers.uploads.find(({ id }) => id === renaming);
+    const belongsHere = ({ dir }: { dir: string }) =>
+        dir === directory || (directory === '' && !expanded.includes(dir));
     const setDialog = (id: string | null) => {
         setRenaming(id);
         onDialogChange(id !== null);
     };
-    if (!transfers.uploads.length && !transfers.downloads.length) return null;
     return (
-        <ul className={styles.transfers} aria-label="Передачи файлов">
-            {transfers.uploads.map((row) => (
-                <li key={row.id} className={styles.transfer}>
-                    <span key="name" className={styles.name} title={row.name}>
-                        {row.name}
-                    </span>
-                    {row.error && (
-                        <span key="error" role="alert">
-                            {row.error}
-                        </span>
-                    )}
-                    {row.state === 'active' && (
-                        <Progress
-                            key="progress"
-                            label={`Загрузка: ${row.name}`}
-                            value={progress(row.offset, row.file.size)}
-                        />
-                    )}
-                    {row.state === 'queued' && <span key="queued">В очереди</span>}
-                    {row.state === 'failed' && (
-                        <button
-                            key="retry"
-                            type="button"
-                            onClick={() => transfers.retryUpload(row.id)}
-                        >
-                            Повторить
-                        </button>
-                    )}
-                    {row.state === 'conflict' && (
-                        <button key="rename" type="button" onClick={() => setDialog(row.id)}>
-                            Выбрать имя
-                        </button>
-                    )}
-                    <button
-                        key="cancel"
-                        type="button"
-                        onClick={() => transfers.cancelUpload(row.id)}
-                    >
-                        {row.error ? 'Убрать' : 'Отменить'}
-                    </button>
-                </li>
+        <>
+            {transfers.uploads.filter(belongsHere).map((row) => (
+                <TransferRow
+                    key={row.id}
+                    name={row.name}
+                    value={row.state === 'active' ? progress(row.offset, row.file.size) : undefined}
+                    status={
+                        row.error ? 'Не загружен' : row.state === 'queued' ? 'В очереди' : undefined
+                    }
+                    error={row.error}
+                    action={
+                        row.state === 'conflict'
+                            ? { title: 'Выбрать имя', run: () => setDialog(row.id) }
+                            : row.state === 'failed'
+                              ? { title: 'Повторить', run: () => transfers.retryUpload(row.id) }
+                              : undefined
+                    }
+                    onCancel={() => transfers.cancelUpload(row.id)}
+                />
             ))}
-            {transfers.downloads.map((row) => (
-                <li key={row.id} className={styles.transfer}>
-                    <span key="name" className={styles.name} title={row.name}>
-                        {row.name}
-                    </span>
-                    {row.error ? (
-                        <span key="error" role="alert">
-                            {row.error}
-                        </span>
-                    ) : (
-                        <Progress
-                            key="progress"
-                            label={`Скачивание: ${row.name}`}
-                            value={progress(row.offset, row.size)}
-                        />
-                    )}
-                    <button
-                        key="cancel"
-                        type="button"
-                        onClick={() => void transfers.cancelDownload(row.id)}
-                    >
-                        {row.error ? 'Убрать' : 'Отменить'}
-                    </button>
-                </li>
+            {transfers.downloads.filter(belongsHere).map((row) => (
+                <TransferRow
+                    key={row.id}
+                    name={row.name}
+                    value={row.error ? undefined : progress(row.offset, row.size)}
+                    status={row.error ? 'Не скачан' : undefined}
+                    error={row.error}
+                    onCancel={() => void transfers.cancelDownload(row.id)}
+                />
             ))}
             {conflict && (
                 <RenameUpload
@@ -381,6 +408,6 @@ export function TransferRows({
                     }}
                 />
             )}
-        </ul>
+        </>
     );
 }

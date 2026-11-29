@@ -6,8 +6,10 @@ import {
     useState,
     type ReactNode,
 } from '@cdd-team/react';
+import { clsx } from '@cdd-team/clsx';
 import { onSessionClosing } from '@api/bff';
 import type { WorkspaceEntry, WorkspaceQuota } from '@cdd/schemas/types';
+import { MAX_FILE_BYTES } from '@cdd/schemas/validate';
 import { Button } from '@components/Button/Button';
 import { Icon } from '@components/Icon/Icon';
 import { IconButton } from '@components/IconButton/IconButton';
@@ -15,8 +17,8 @@ import { Modal } from '@components/Modal/Modal';
 import { startRuntime, useRuntimeStore } from '@stores/runtime';
 import { useNarrow } from '@utils/media';
 import { fileErrorCode, fileErrorText, formatFileSize, workspaceFiles } from './api';
-import { useCatalog } from './catalog';
-import { TransferRows, useTransfers } from './Transfers';
+import { useCatalog, type FilesCatalog } from './catalog';
+import { TransferRows, useTransfers, type Transfers } from './Transfers';
 import styles from './Files.module.css';
 
 /** Панель файлов, на которую указывает кнопка шапки. */
@@ -88,21 +90,19 @@ function Panel({
             >
                 <header key="heading" className={styles.heading}>
                     <h2 key="title" id="notebook-files-heading">
-                        Файлы
+                        Файлы окружения
                     </h2>
                     <IconButton
                         key="close"
                         icon="close"
+                        className={styles.close}
                         label="Закрыть панель файлов"
                         onClick={onClose}
                     />
                 </header>
                 <p key="hint" className={styles.hint}>
-                    <Icon key="info" name="info" />
-                    <span key="text">
-                        Файлы временные. Они удаляются при завершении окружения, в том числе по
-                        неактивности. Перезапуск ядра сохраняет файлы.
-                    </span>
+                    Файлы лежат рядом с кодом ячеек: data/x.csv. Они исчезнут при завершении
+                    окружения, в том числе по неактивности. Перезапуск ядра сохраняет файлы.
                 </p>
                 {children}
             </section>
@@ -116,9 +116,13 @@ function Quota({ quota }: { quota: WorkspaceQuota }) {
     const low = quota.available_bytes < quota.capacity_bytes / 10;
     return (
         <div className={low ? styles.lowQuota : styles.quota}>
-            <span key="text">
-                {formatFileSize(quota.used_bytes)} из {formatFileSize(quota.capacity_bytes)}
-            </span>
+            <div key="text" className={styles.quotaText}>
+                <span key="used">
+                    Занято {formatFileSize(quota.used_bytes)} из{' '}
+                    {formatFileSize(quota.capacity_bytes)}
+                </span>
+                <span key="free">Свободно {formatFileSize(quota.available_bytes)}</span>
+            </div>
             <progress
                 key="bar"
                 className={styles.track}
@@ -126,24 +130,247 @@ function Quota({ quota }: { quota: WorkspaceQuota }) {
                 value={Math.min(1, ratio)}
                 aria-label="Использованное место"
             />
-            {low && <span key="warning">Мало свободного места</span>}
         </div>
+    );
+}
+
+function Dropzone({
+    dragging = false,
+    oversized,
+    onChoose,
+}: {
+    dragging?: boolean;
+    oversized?: File | null;
+    onChoose?: () => void;
+}) {
+    const limit = `До ${Math.round(MAX_FILE_BYTES / 1024 ** 3)} ГиБ на файл`;
+    if (oversized && !dragging) {
+        return (
+            <div className={clsx(styles.drop, styles.rejected)}>
+                <Icon key="icon" name="alert" size={24} />
+                <div key="error" role="alert">
+                    <strong key="title">Файл слишком большой</strong>
+                    <p key="size">
+                        {oversized.name} — {formatFileSize(oversized.size)}. {limit}.
+                    </p>
+                </div>
+                <button
+                    key="choose"
+                    type="button"
+                    className={styles.link}
+                    disabled={!onChoose}
+                    onClick={onChoose}
+                >
+                    Выбрать другой файл
+                </button>
+            </div>
+        );
+    }
+    return (
+        <button
+            className={clsx(styles.drop, dragging && styles.dragging)}
+            type="button"
+            disabled={!onChoose}
+            onClick={onChoose}
+        >
+            <span key="label" className={styles.dropTitle}>
+                {dragging ? 'Отпустите, чтобы загрузить файлы' : 'Перетащите файлы'}
+                {!dragging && <span key="second">или выберите на компьютере</span>}
+            </span>
+            <span key="limit" className={styles.dropCaption}>
+                {limit}
+            </span>
+        </button>
+    );
+}
+
+const filePlural = new Intl.PluralRules('ru');
+const countLabel = {
+    one: 'файл',
+    few: 'файла',
+    many: 'файлов',
+    other: 'файлов',
+    zero: 'файлов',
+    two: 'файла',
+};
+
+const excludeBranch = (paths: string[], directory: string): string[] =>
+    paths.filter((path) => path !== directory && !path.startsWith(`${directory}/`));
+
+const skeletonWidths = [120, 180, 140, 100, 150, 220];
+
+function CatalogSkeleton() {
+    return (
+        <output className={styles.loading} aria-label="Загружаем список файлов">
+            {skeletonWidths.map((size, index) => (
+                <span
+                    key={size}
+                    className={styles.skeleton}
+                    style={{ '--bone': `${size}px` }}
+                    data-indented={index === 1 || index === 2 || index === 3 ? 'true' : undefined}
+                >
+                    <span key="icon" />
+                    <span key="name" />
+                    <span key="size" />
+                </span>
+            ))}
+        </output>
+    );
+}
+
+type TreeProps = {
+    catalog: FilesCatalog;
+    transfers: Transfers;
+    paths: string[];
+    toggle: (entry: WorkspaceEntry) => void;
+    erase: (entry: WorkspaceEntry) => void;
+    drop: (event: DragEvent, directory: string) => void;
+    onDialogChange: (open: boolean) => void;
+    deleting: boolean;
+};
+
+function FileTree({ tree, directory }: { tree: TreeProps; directory: string }) {
+    const { catalog, paths, transfers } = tree;
+    const page = catalog.pages.get(directory);
+    const error = catalog.errors.get(directory);
+    return (
+        <ul
+            className={styles.entries}
+            aria-label={directory ? `Содержимое ${directory}` : 'Файлы и папки'}
+        >
+            {error && (
+                <li key="error" className={styles.branchMessage}>
+                    <p key="message" role="alert">
+                        {error}
+                    </p>
+                    <Button key="retry" variant="secondary" onClick={catalog.refresh}>
+                        Повторить
+                    </Button>
+                </li>
+            )}
+            {!error && !page && (
+                <li key="loading">
+                    <CatalogSkeleton />
+                </li>
+            )}
+            {!error &&
+                page?.items.map((entry) => {
+                    const folder = entry.type === 'directory';
+                    const expandable = entry.actions.includes('list');
+                    const expanded = paths.includes(entry.path);
+                    const child = catalog.pages.get(entry.path);
+                    const detail =
+                        entry.size_bytes !== null
+                            ? formatFileSize(entry.size_bytes)
+                            : child && !child.next_cursor
+                              ? child.items.length
+                                  ? `${child.items.length} ${countLabel[filePlural.select(child.items.length)]}`
+                                  : 'пусто'
+                              : '';
+                    return (
+                        <li key={`entry-${entry.path}`}>
+                            <div key="entry" className={styles.entry}>
+                                {expandable ? (
+                                    <button
+                                        key="label"
+                                        type="button"
+                                        aria-expanded={expanded}
+                                        className={styles.directory}
+                                        title={entry.name}
+                                        onClick={() => tree.toggle(entry)}
+                                        onDrop={(event: DragEvent) => tree.drop(event, entry.path)}
+                                    >
+                                        <Icon
+                                            key="chevron"
+                                            name="down"
+                                            className={styles.chevron}
+                                        />
+                                        <Icon key="icon" name="folder" />
+                                        <span key="name" className={styles.name}>
+                                            {entry.name}
+                                        </span>
+                                    </button>
+                                ) : (
+                                    <span key="label" className={styles.fileLabel}>
+                                        <Icon key="icon" name={folder ? 'folder' : 'file'} />
+                                        <span key="name" className={styles.name} title={entry.name}>
+                                            {entry.name}
+                                        </span>
+                                    </span>
+                                )}
+                                {detail && (
+                                    <span key="detail" className={styles.size}>
+                                        {detail}
+                                    </span>
+                                )}
+                                <div key="actions" className={styles.entryActions}>
+                                    {entry.actions.includes('download') && (
+                                        <IconButton
+                                            key="download"
+                                            className={styles.rowButton}
+                                            icon="download"
+                                            label={`Скачать ${entry.name}`}
+                                            onClick={() => void transfers.download(entry)}
+                                        />
+                                    )}
+                                    {entry.actions.includes('delete') && (
+                                        <IconButton
+                                            key="delete"
+                                            className={styles.rowButton}
+                                            icon="trash"
+                                            label={`Удалить ${entry.name}`}
+                                            disabled={transfers.pending || tree.deleting}
+                                            onClick={() => tree.erase(entry)}
+                                        />
+                                    )}
+                                </div>
+                            </div>
+                            {expandable && expanded && (
+                                <FileTree key="children" tree={tree} directory={entry.path} />
+                            )}
+                        </li>
+                    );
+                })}
+            {!error && page?.next_cursor && (
+                <li key="more" className={styles.branchMessage}>
+                    <Button
+                        variant="secondary"
+                        loading={catalog.updating.has(directory)}
+                        onClick={() => void catalog.loadMore(directory)}
+                    >
+                        Показать ещё
+                    </Button>
+                </li>
+            )}
+            <TransferRows
+                key="transfers"
+                transfers={transfers}
+                directory={directory}
+                expanded={paths}
+                onDialogChange={tree.onDialogChange}
+            />
+        </ul>
     );
 }
 
 function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: string }) {
     const files = useMemo(() => workspaceFiles(sessionId), [sessionId]);
     const lifetime = useMemo(() => new AbortController(), []);
-    const [path, setPath] = useState('');
+    const [paths, setPaths] = useState(['']);
     const [dragging, setDragging] = useState(false);
     const [actionError, setActionError] = useState('');
     const [confirmation, setConfirmation] = useState<WorkspaceEntry | null>(null);
     const [deleting, setDeleting] = useState(false);
     const [renameDialog, setRenameDialog] = useState(false);
     const input = useRef<HTMLInputElement>(null);
-    const catalog = useCatalog(files, path, open, lifetime.signal);
+    const catalog = useCatalog(files, paths, open, lifetime.signal);
     const transfers = useTransfers(sessionId, files, lifetime.signal);
-    const canUpload = Boolean(catalog.page && !catalog.error && !transfers.pending);
+    const root = catalog.pages.get('');
+    const rootError = catalog.errors.get('');
+    const canUpload = Boolean(root && !rootError && !transfers.pending);
+    const populated = Boolean(
+        root?.items.length || transfers.uploads.length || transfers.downloads.length,
+    );
 
     useEffect(() => {
         const disconnect = onSessionClosing(() => lifetime.abort());
@@ -167,11 +394,20 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
         };
     }, [open]);
 
-    const navigate = (directory: string) => {
+    const toggle = (entry: WorkspaceEntry) => {
+        if (!paths.includes(entry.path) && paths.length >= 64) {
+            setActionError('Закройте одну из открытых папок.');
+            return;
+        }
         setActionError('');
-        setPath(directory);
+        setPaths((current) =>
+            current.includes(entry.path)
+                ? current.filter(
+                      (path) => path !== entry.path && !path.startsWith(`${entry.path}/`),
+                  )
+                : [...current, entry.path],
+        );
     };
-    const parent = path.split('/').slice(0, -1).join('/');
     const erase = async (entry: WorkspaceEntry, recursive = false) => {
         if (deleting || transfers.pending || lifetime.signal.aborted) return;
         setDeleting(true);
@@ -186,6 +422,9 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
             }
             await files.delete(entry.path, entry.version, recursive, lifetime.signal);
             setConfirmation(null);
+            if (entry.type === 'directory' && paths.includes(entry.path)) {
+                setPaths((current) => excludeBranch(current, entry.path));
+            }
             catalog.refresh();
         } catch (cause) {
             if (lifetime.signal.aborted) return;
@@ -213,6 +452,7 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
             return;
         }
         setActionError('');
+        if (dir && !paths.includes(dir) && paths.length < 64) setPaths([...paths, dir]);
         transfers.add(dir, [...event.dataTransfer.files]);
     };
 
@@ -233,137 +473,58 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
                     const to = event.relatedTarget;
                     if (!(to instanceof Node && from.contains(to))) setDragging(false);
                 }}
-                onDrop={(event: DragEvent) => drop(event, path)}
+                onDrop={(event: DragEvent) => drop(event, '')}
             >
-                {catalog.page && <Quota key="quota" quota={catalog.page.quota} />}
-                <div key="path" className={styles.path}>
-                    {path && (
-                        <Button
-                            key="up"
-                            variant="secondary"
-                            icon="back"
-                            onClick={() => navigate(parent)}
-                        >
-                            Назад
-                        </Button>
-                    )}
-                    <span key="name" title={path ? `/workspace/${path}` : '/workspace'}>
-                        {path ? `/workspace/${path}` : '/workspace'}
-                    </span>
-                </div>
-                {catalog.error && (
-                    <div key="error" className={styles.empty}>
-                        <p key="message" role="alert">
-                            {catalog.error}
-                        </p>
-                        <Button key="retry" variant="secondary" onClick={catalog.refresh}>
-                            Повторить
-                        </Button>
-                    </div>
+                {root && !rootError && <Quota key="quota" quota={root.quota} />}
+                {(populated || !root || rootError) && (
+                    <FileTree
+                        key="tree"
+                        tree={{
+                            catalog,
+                            transfers,
+                            paths,
+                            toggle,
+                            erase: (entry) => void erase(entry),
+                            drop,
+                            onDialogChange: setRenameDialog,
+                            deleting,
+                        }}
+                        directory=""
+                    />
                 )}
-                {!catalog.page && !catalog.error && (
-                    <output
-                        key="loading"
-                        className={styles.loading}
-                        aria-label="Загружаем список файлов"
-                    >
-                        <span key="a" />
-                        <span key="b" />
-                        <span key="c" />
-                    </output>
-                )}
-                {catalog.page && (
+                {root && !rootError && (
                     <>
-                        <ul key="entries" className={styles.entries} aria-label="Файлы и папки">
-                            {catalog.page.items.map((entry) => (
-                                <li key={entry.path} className={styles.entry}>
-                                    <Icon
-                                        key="icon"
-                                        name={entry.type === 'directory' ? 'folder' : 'file'}
-                                    />
-                                    {entry.actions.includes('list') ? (
-                                        <button
-                                            key="name"
-                                            type="button"
-                                            className={styles.directory}
-                                            title={entry.name}
-                                            onClick={() => navigate(entry.path)}
-                                            onDrop={(event: DragEvent) => drop(event, entry.path)}
-                                        >
-                                            {entry.name}
-                                        </button>
-                                    ) : (
-                                        <span key="name" className={styles.name} title={entry.name}>
-                                            {entry.name}
-                                        </span>
-                                    )}
-                                    {entry.size_bytes !== null && (
-                                        <span key="size" className={styles.size}>
-                                            {formatFileSize(entry.size_bytes)}
-                                        </span>
-                                    )}
-                                    {entry.actions.includes('download') && (
-                                        <IconButton
-                                            key="download"
-                                            icon="download"
-                                            label={`Скачать ${entry.name}`}
-                                            onClick={() => void transfers.download(entry)}
-                                        />
-                                    )}
-                                    {entry.actions.includes('delete') && (
-                                        <IconButton
-                                            key="delete"
-                                            icon="trash"
-                                            label={`Удалить ${entry.name}`}
-                                            disabled={transfers.pending || deleting}
-                                            onClick={() => void erase(entry)}
-                                        />
-                                    )}
-                                </li>
-                            ))}
-                        </ul>
-                        {catalog.page.next_cursor && (
-                            <Button
-                                key="more"
-                                variant="secondary"
-                                loading={catalog.updating}
-                                onClick={() => void catalog.loadMore()}
-                            >
-                                Показать ещё
-                            </Button>
-                        )}
-                        <div key="drop" className={dragging ? styles.dragging : styles.drop}>
-                            <p key="hint">
-                                {dragging
-                                    ? 'Отпустите, чтобы загрузить файлы'
-                                    : catalog.page.items.length
-                                      ? 'Перетащите сюда файлы'
-                                      : 'Здесь пока пусто. Перетащите сюда файлы.'}
-                            </p>
+                        {!populated || dragging || transfers.oversized ? (
+                            <Dropzone
+                                key="drop"
+                                dragging={dragging}
+                                oversized={transfers.oversized}
+                                onChoose={canUpload ? () => input.current?.click() : undefined}
+                            />
+                        ) : (
                             <Button
                                 key="pick"
                                 variant="secondary"
-                                icon="plus"
                                 disabled={!canUpload}
                                 onClick={() => input.current?.click()}
                             >
                                 Добавить файлы
                             </Button>
-                            <input
-                                key="file"
-                                ref={input}
-                                type="file"
-                                multiple
-                                className={styles.hiddenInput}
-                                onChange={(event) => {
-                                    const field = event.target as HTMLInputElement;
-                                    setActionError('');
-                                    if (canUpload && field.files)
-                                        transfers.add(path, [...field.files]);
-                                    field.value = '';
-                                }}
-                            />
-                        </div>
+                        )}
+                        <input
+                            key="file"
+                            ref={input}
+                            type="file"
+                            multiple
+                            className={styles.hiddenInput}
+                            onChange={(event) => {
+                                const field = event.target as HTMLInputElement;
+                                setActionError('');
+                                if (canUpload && field.files?.length)
+                                    transfers.add('', [...field.files]);
+                                field.value = '';
+                            }}
+                        />
                     </>
                 )}
                 {actionError && (
@@ -376,11 +537,6 @@ function WorkspacePanel({ sessionId, open, onClose }: PanelProps & { sessionId: 
                         {transfers.notice}
                     </p>
                 )}
-                <TransferRows
-                    key="transfers"
-                    transfers={transfers}
-                    onDialogChange={setRenameDialog}
-                />
             </div>
             {confirmation && (
                 <Modal
@@ -437,15 +593,15 @@ export function FilesPanel({ open, onClose }: PanelProps) {
     return (
         <Panel onClose={onClose}>
             <div className={styles.body}>
-                <div className={styles.empty}>
-                    <Icon key="icon" name="folder" size={32} />
-                    <p key="message">{message}</p>
-                    {canStart && (
-                        <Button key="start" onClick={() => void startRuntime()}>
-                            Запустить окружение
-                        </Button>
-                    )}
-                </div>
+                <Dropzone key="unavailable" />
+                <p key="message" className={styles.hint}>
+                    {message}
+                </p>
+                {canStart && (
+                    <Button key="start" onClick={() => void startRuntime()}>
+                        Запустить окружение
+                    </Button>
+                )}
             </div>
         </Panel>
     );
