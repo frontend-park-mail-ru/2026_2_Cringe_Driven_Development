@@ -2,7 +2,14 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { linkedIssues, type LinkedIssue } from './catalog.ts';
 import { checkSha, isSha, need, output, ReleaseError } from './env.ts';
 import { api, runUrl } from './github.ts';
-import { findRelease, listReleases, tagOf, verifyRelease } from './releases.ts';
+import {
+    findRelease,
+    isManifestKeysError,
+    listReleases,
+    tagOf,
+    verifyRelease,
+    type GitHubRelease,
+} from './releases.ts';
 
 /** Состав конкретного диапазона, независимо от Telegram и доски. */
 export interface ChangeReport {
@@ -23,6 +30,78 @@ export interface OperationReport {
     kind: ReleaseKind;
     sha: string;
     report: ChangeReport;
+    diagnostic?: ReportDiagnostic;
+}
+
+const reportStages = {
+    base: 'Выбор базы выпуска',
+    range: 'Построение диапазона изменений',
+    summary: 'Запись Summary',
+};
+
+interface ReportDiagnostic {
+    stage: keyof typeof reportStages;
+    candidateSha?: string;
+    detail: string;
+}
+
+// Локальный файл читается в другом процессе. Разрешены сообщения из известных шаблонов.
+const gitHubFailure = new RegExp(
+    [
+        /^GitHub operation=(?:download-release-asset|GET-(?:releases|git-ref|git-tags|actions-runs|actions-workflows|compare|commits)|LinkedIssues)/,
+        /(?: pr=[1-9][0-9]{0,15})?(?: sha=[0-9a-f]{40})?(?: asset=(?:release\.json|SHA256SUMS))?/,
+        / stage=(?:request|response|body)/,
+        / category=(?:timeout|network|http|rate-limit|invalid-json|graphql|invalid-endpoint|invalid-response|integrity-size|integrity-digest)/,
+        /(?: status=[1-5][0-9]{2})?(?: requestId=[A-Fa-f0-9]+(?::[A-Fa-f0-9]+){1,5})?/,
+        / attempt=[1-3] decision=stop/,
+        /(?: delayMs=[0-9]+ retryAt=(?:[0-9]{4}|[+-][0-9]{6})-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z)?$/,
+    ]
+        .map((part) => part.source)
+        .join(''),
+);
+const verificationFailures = [
+    /^release\.json: (?:ожидается объект|некорректный JSON|некорректное поле (?:sha|image_ref|image_id|assets|ci_run|ci_run_attempt|publication_run|notification(?:\.(?:base_sha|report_url|run_attempt))?))$/,
+    /^SHA256SUMS: (?:неверный формат, имя файла или повтор суммы|нужны суммы frontend-dist\.tar\.gz, bff-image\.tar\.gz, release\.json|сумма (?:frontend-dist\.tar\.gz|bff-image\.tar\.gz|release\.json) не совпадает с digest GitHub)$/,
+    /^(?:Некорректный ID|нет загруженного|у|размер) (?:frontend-dist\.tar\.gz|bff-image\.tar\.gz|release\.json|SHA256SUMS)(?: нет digest GitHub| вне \(0, 2 GiB\))?$/,
+    /^(?:release\.json|SHA256SUMS) больше [0-9]{1,9} байт$/,
+    /^(?:Тег выпуска должен быть release-[0-9a-f]{40}|Тег выпуска должен указывать на commit|Commit тега release-[0-9a-f]{40} не совпадает с SHA выпуска)$/,
+    /^release-[0-9a-f]{40} (?:— prerelease|— draft, выпуск не готов|не immutable: включите immutable releases)$/,
+    /^Выпуск содержит лишний или повторный asset$/,
+    /^(?:Недоверенный источник (?:сборки|публикации)|Недоверенная попытка публикации) [0-9a-f]{40}$/,
+    /^(?:(?:Недоверенный источник|Недоверенный workflow ID|Некорректный SHA) run [1-9][0-9]{0,15}|Некорректный run ID)$/,
+    /^У [0-9a-f]{40} несколько Releases: выпуск неоднозначен$/,
+    /^(?:Неполные closingIssuesReferences|Некорректная связанная issue|Нет нового курсора closingIssuesReferences)$/,
+    /^(?:Не удалось прочитать предков выпуска|Некорректный диапазон отчёта|Неполный диапазон отчёта|Некорректный список связанных PR|Некорректный связанный PR)$/,
+];
+const unknownFailure = 'Не удалось подготовить состав изменений';
+const summaryFailure = 'Не удалось записать Summary';
+const invalidCompareSha = 'Некорректный SHA коммита в диапазоне отчёта';
+
+function validDetail(value: unknown): value is string {
+    return (
+        typeof value === 'string' &&
+        value.length <= 512 &&
+        !/[\r\n]/.test(value) &&
+        (value === unknownFailure ||
+            value === summaryFailure ||
+            value === invalidCompareSha ||
+            isManifestKeysError(value) ||
+            (gitHubFailure.test(value) &&
+                (value.match(/ requestId=([^ ]+)/)?.[1]?.length ?? 0) <= 80) ||
+            verificationFailures.some((rule) => rule.test(value)))
+    );
+}
+
+function diagnosticLine(value: unknown): string | undefined {
+    if (!object(value)) return;
+    const { stage, candidateSha, detail } = value;
+    if (
+        (stage !== 'base' && stage !== 'range' && stage !== 'summary') ||
+        (candidateSha !== undefined && (stage !== 'base' || !validSha(candidateSha))) ||
+        !validDetail(detail)
+    )
+        return;
+    return `${reportStages[stage]}${candidateSha ? ` sha=${candidateSha}` : ''}: ${detail}`;
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -40,10 +119,34 @@ function validSha(value: unknown): value is string {
 /** Читает полный отчёт текущей операции из обязательного локального файла, без сети. */
 export async function readOperationReport(kind: ReleaseKind, sha: string): Promise<ChangeReport> {
     checkSha(sha);
-    const operation: unknown = JSON.parse(readFileSync(need('RELEASE_REPORT_FILE'), 'utf8'));
+    let operation: unknown;
+    try {
+        operation = JSON.parse(readFileSync(need('RELEASE_REPORT_FILE'), 'utf8'));
+    } catch {
+        throw new ReleaseError('Не удалось прочитать локальный отчёт операции');
+    }
     if (!object(operation) || operation.kind !== kind || operation.sha !== sha)
         throw new ReleaseError('Локальный отчёт относится к другой операции');
     const report = operation.report;
+    if (object(report) && report.complete === false) {
+        const { baseSha, headSha, prs, issues } = report;
+        if (
+            (baseSha === null || validSha(baseSha)) &&
+            validSha(headSha) &&
+            (kind === 'rollback'
+                ? baseSha === sha || (baseSha === null && headSha === sha)
+                : headSha === sha) &&
+            Array.isArray(prs) &&
+            !prs.length &&
+            Array.isArray(issues) &&
+            !issues.length
+        ) {
+            const cause = diagnosticLine(operation.diagnostic);
+            throw new ReleaseError(
+                `Неполный отчёт операции: карточки не обновлены${cause ? `. ${cause}` : ''}`,
+            );
+        }
+    }
     if (
         !object(report) ||
         report.complete !== true ||
@@ -96,7 +199,7 @@ export async function readChangeReport(
     if (baseSha === headSha) return { ...report, complete: true };
     const commits = new Set<string>();
     for (let page = 1; ; page++) {
-        const batch = await api<{ total_commits: number; commits: { sha: string }[] }>(
+        const batch = await api<{ total_commits: number; commits: unknown[] }>(
             `/compare/${baseSha}...${headSha}?per_page=100&page=${page}`,
         );
         if (
@@ -106,7 +209,10 @@ export async function readChangeReport(
         )
             throw new ReleaseError('Некорректный диапазон отчёта');
         const previous = commits.size;
-        for (const commit of batch.commits) commits.add(checkSha(commit.sha));
+        for (const commit of batch.commits) {
+            if (!object(commit) || !validSha(commit.sha)) throw new ReleaseError(invalidCompareSha);
+            commits.add(commit.sha);
+        }
         if (commits.size === batch.total_commits) break;
         if (commits.size <= previous || commits.size > batch.total_commits)
             throw new ReleaseError('Неполный диапазон отчёта');
@@ -168,12 +274,12 @@ function markdown(value: string): string {
 
 /** Строки состава изменений: диапазон, сравнение, PR и закрытые ими задачи. */
 function changeLines(report: ChangeReport): string[] {
-    const repo = need('GITHUB_REPOSITORY');
     const lines = [`${report.baseSha ?? 'база неизвестна'} → ${report.headSha}`];
     if (!report.complete) {
         lines.push('Отчёт неполный: состав изменений недоступен');
         return lines;
     }
+    const repo = need('GITHUB_REPOSITORY');
     lines.push(
         `[Сравнение версий](https://github.com/${repo}/compare/${report.baseSha}...${report.headSha})`,
     );
@@ -189,11 +295,18 @@ function changeLines(report: ChangeReport): string[] {
 }
 
 /** Публикует полный отчёт в Summary текущего шага, без сетевых отправок. */
-export function writeChangeSummary(report: ChangeReport): string | null {
+function writeChangeSummary(report: ChangeReport, diagnostic?: ReportDiagnostic): string | null {
     const path = process.env.GITHUB_STEP_SUMMARY;
     if (!path) return null;
-    appendFileSync(path, `${['## Состав выпуска', ...changeLines(report)].join('\n\n')}\n`);
-    return report.complete ? `${runUrl()}#summary` : null;
+    const lines = ['## Состав выпуска', ...changeLines(report)];
+    if (!report.complete) {
+        const cause = diagnostic ? diagnosticLine(diagnostic) : 'База выпуска отсутствует';
+        if (cause) lines.push(markdown(cause));
+        lines.push('Отчёт неполный, поэтому карточки не обновлены.');
+    }
+    const url = report.complete ? `${runUrl()}#summary` : null;
+    appendFileSync(path, `${lines.join('\n\n')}\n`);
+    return url;
 }
 
 /**
@@ -231,11 +344,34 @@ export function releaseBody(
     ].join('\n\n');
 }
 
+function safeDetail(error: unknown): string {
+    if (error instanceof ReleaseError && validDetail(error.message)) return error.message;
+    return unknownFailure;
+}
+
+class PublicationBaseError extends ReleaseError {
+    constructor(
+        readonly sha: string,
+        error: unknown,
+    ) {
+        super(safeDetail(error));
+    }
+}
+
+async function verifyPublicationBase(release: GitHubRelease, sha: string) {
+    checkSha(sha);
+    try {
+        return await verifyRelease(release, sha);
+    } catch (error) {
+        throw new PublicationBaseError(sha, error);
+    }
+}
+
 /** Ближайший first-parent предок с опубликованным Release и проверенным manifest. */
 async function publicationBase(sha: string, repoDir: string): Promise<string | null> {
     const published = await findRelease(sha);
     if (published && !published.draft)
-        return (await verifyRelease(published, sha)).notification.base_sha;
+        return (await verifyPublicationBase(published, sha)).notification.base_sha;
     const git = Bun.spawnSync(['git', 'rev-list', '--first-parent', checkSha(sha)], {
         cwd: repoDir,
     });
@@ -249,7 +385,7 @@ async function publicationBase(sha: string, repoDir: string): Promise<string | n
     for (const ancestor of ancestors) {
         const release = releases.get(tagOf(ancestor));
         if (release) {
-            await verifyRelease(release, ancestor);
+            await verifyPublicationBase(release, ancestor);
             return ancestor;
         }
     }
@@ -264,6 +400,8 @@ export async function reportRelease(kind: string, sha: string, repoDir: string):
     let baseSha: string | null = null;
     let reportUrl: string | null = null;
     let report: ChangeReport;
+    let stage: ReportDiagnostic['stage'] = 'base';
+    let diagnostic: ReportDiagnostic | undefined;
     try {
         baseSha =
             kind === 'publish'
@@ -271,16 +409,21 @@ export async function reportRelease(kind: string, sha: string, repoDir: string):
                 : process.env.RELEASE_BEFORE_SHA
                   ? checkSha(process.env.RELEASE_BEFORE_SHA)
                   : null;
+        stage = 'range';
         const head = kind === 'rollback' ? baseSha : sha;
         const base = kind === 'rollback' ? sha : baseSha;
         report = head
             ? await readChangeReport(need('GITHUB_REPOSITORY'), base, head)
             : { baseSha: null, headSha: sha, prs: [], issues: [], complete: false };
+        stage = 'summary';
         reportUrl = writeChangeSummary(report);
-    } catch {
-        console.warn(
-            '::warning::Состав выпуска недоступен; результат операции сохраняется без полного отчёта',
-        );
+    } catch (error) {
+        diagnostic = {
+            stage,
+            candidateSha: error instanceof PublicationBaseError ? error.sha : undefined,
+            detail: stage === 'summary' ? summaryFailure : safeDetail(error),
+        };
+        console.warn(`::warning::${diagnosticLine(diagnostic)}. Состав выпуска недоступен`);
         report = {
             baseSha: kind === 'rollback' ? sha : baseSha,
             headSha: kind === 'rollback' && baseSha ? baseSha : sha,
@@ -288,14 +431,16 @@ export async function reportRelease(kind: string, sha: string, repoDir: string):
             issues: [],
             complete: false,
         };
-        try {
-            writeChangeSummary(report);
-        } catch {
-            console.warn('::warning::Не удалось записать неполный Summary');
+        if (stage !== 'summary') {
+            try {
+                writeChangeSummary(report, diagnostic);
+            } catch {
+                console.warn('::warning::Не удалось записать неполный Summary');
+            }
         }
     }
     if (process.env.RELEASE_REPORT_FILE) {
-        const operation: OperationReport = { kind: kind as ReleaseKind, sha, report };
+        const operation: OperationReport = { kind: kind as ReleaseKind, sha, report, diagnostic };
         writeFileSync(process.env.RELEASE_REPORT_FILE, JSON.stringify(operation));
     }
     output('report_base_sha', baseSha ?? '');

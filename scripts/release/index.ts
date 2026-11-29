@@ -93,8 +93,18 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
                 ? 'Обновление карточек не завершено; проверьте ошибки в Summary'
                 : 'Карточки обработаны';
             const detail = `${message}\n\nИзменено: ${result.changed}; пропущено: ${result.skipped}\n${result.errors.join('\n')}\n`;
-            if (process.env.GITHUB_STEP_SUMMARY)
-                appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Карточки выпуска\n\n${detail}`);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+                try {
+                    appendFileSync(
+                        process.env.GITHUB_STEP_SUMMARY,
+                        `## Карточки выпуска\n\n${detail}`,
+                    );
+                } catch {
+                    console.warn('::warning::Не удалось записать Summary карточек выпуска');
+                    if (!result.errors.length)
+                        throw new ReleaseError('Не удалось записать Summary карточек выпуска');
+                }
+            }
             if (result.errors.length) throw new ReleaseError(detail);
             return;
         }
