@@ -366,7 +366,8 @@ export function Cell({
                             <Python key="code" source={text} marks={marks} />
                         ) : (
                             <span key="empty" className={styles.empty}>
-                                {placeholder}
+                                {/* читателю писать нечего: подсказка редактора не нужна */}
+                                {readOnly ? null : placeholder}
                             </span>
                         )}
                     </pre>
@@ -427,7 +428,8 @@ export function Cell({
                             <Markdown key="markdown" source={text} />
                         ) : (
                             <span key="empty" className={styles.empty}>
-                                {placeholder}
+                                {/* читателю писать нечего: подсказка редактора не нужна */}
+                                {readOnly ? null : placeholder}
                             </span>
                         )}
                     </div>
