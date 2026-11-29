@@ -7,15 +7,15 @@ const samples = new Map<string, { count: number; seconds: number }>();
  * @param service имя upstream
  * @param transport HTTP-транспорт
  */
-export function observeUpstream(
+export function observeUpstream<Options extends unknown[]>(
     service: 'identity' | 'workspace' | 'onlineconf',
-    transport: Transport,
-): Transport {
-    return async (path, init) => {
+    transport: (...args: [...Parameters<Transport>, ...Options]) => Promise<Response>,
+): (...args: [...Parameters<Transport>, ...Options]) => Promise<Response> {
+    return async (...args) => {
         const start = performance.now();
         let outcome = 'network_error';
         try {
-            const response = await transport(path, init);
+            const response = await transport(...args);
             outcome = `${Math.floor(response.status / 100)}xx`;
             return response;
         } catch (error) {

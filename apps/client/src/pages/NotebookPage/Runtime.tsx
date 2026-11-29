@@ -17,6 +17,8 @@ import {
     stopRuntime,
     useRuntimeStore,
 } from '@stores/runtime';
+import { FilesIcon } from './files/FilesIcon';
+import { FILES_BUTTON_ID, FILES_PANEL_ID } from './files/FilesPanel';
 import { SEARCH_BUTTON_ID, SEARCH_PANEL_ID } from './search';
 import {
     bannerKind,
@@ -68,6 +70,7 @@ interface RuntimeActionsProps {
     runAll: SettingsGate['runAll'];
     /** «К выполняемой ячейке»: прокрутить к ячейке, которая выполняется сейчас */
     onJump: (cellId: string) => void;
+    files?: { open: boolean; toggle: () => void };
     /** Кнопка «Поиск»: нет — кнопки нет (тач) */
     search?: {
         /** Панель поиска открыта */
@@ -80,7 +83,13 @@ interface RuntimeActionsProps {
  * Справа в панели шапки: «К выполняемой ячейке», на одном месте «Запустить всё» или «Остановить
  * всё», затем «Поиск».
  */
-export function RuntimeActions({ hasCode, runAll: gate, onJump, search }: RuntimeActionsProps) {
+export function RuntimeActions({
+    hasCode,
+    runAll: gate,
+    onJump,
+    search,
+    files,
+}: RuntimeActionsProps) {
     const runtime = useRuntimeStore();
     const { main, canRunAll, canStopAll, running } = runtimeButtons(runtime, hasCode);
     const stopping = runtime.busy === 'stopAll';
@@ -123,6 +132,20 @@ export function RuntimeActions({ hasCode, runAll: gate, onJump, search }: Runtim
                     onClick={() => void runAll()}
                 >
                     Запустить всё
+                </Button>
+            )}
+            {files && (
+                <Button
+                    key="files"
+                    id={FILES_BUTTON_ID}
+                    variant="secondary"
+                    icon={<FilesIcon key="icon" name="folder" />}
+                    className={styles.button}
+                    expanded={files.open}
+                    controls={files.open ? FILES_PANEL_ID : undefined}
+                    onClick={files.toggle}
+                >
+                    Файлы
                 </Button>
             )}
             {search && <SearchButton key="search" {...search} />}

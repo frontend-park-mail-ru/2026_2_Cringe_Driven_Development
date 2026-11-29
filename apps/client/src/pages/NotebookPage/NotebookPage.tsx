@@ -56,6 +56,7 @@ import { showToast } from '@stores/toast';
 import { commentsLabel, plural } from '@utils/plural';
 import { useForcedColors, useNarrow, useTouchDevice } from '@utils/media';
 import { notebookView } from './access';
+import { FILES_BUTTON_ID, FilesPanel } from './files/FilesPanel';
 import { NotebookMenu, RenameDialog, TerminateDialog } from './Actions';
 import { ConflictBanner, ConflictDialog, OrphanDraft } from './Conflict';
 import { Outputs, type NbOutput } from './Output';
@@ -307,11 +308,20 @@ function NotebookView({ source }: { source: Source }) {
     const editableRef = useRef(false);
     const [attempt, setAttempt] = useState(0);
     const [selected, setSelected] = useState<string | undefined>(undefined);
+    const narrow = useNarrow();
+    const [filesNotebook, setFilesNotebook] = useState<number | null>(null);
+    const filesOpen = filesNotebook === id;
+    const closeFiles = () => {
+        setFilesNotebook(null);
+        const opener = narrow
+            ? document.querySelector<HTMLElement>('#notebook-actions button')
+            : document.getElementById(FILES_BUTTON_ID);
+        opener?.focus();
+    };
     /** Открытый диалог удаления: открывается сразу по сессии из стора, сервер уточняет её в фоне */
     const [deleting, setDeleting] = useState(false);
     /** Открытый диалог меню «Действия с блокнотом» */
     const [dialog, setDialog] = useState<'share' | 'rename' | 'terminate' | null>(null);
-    const narrow = useNarrow();
     /** Куда перевести фокус после отрисовки: новая ячейка или соседняя после удаления */
     const [focusTarget, setFocusTarget] = useState<{ id: string | undefined } | null>(null);
     /** Созданная в этой сессии ячейка: Markdown в ней сразу открывается для ввода */
@@ -614,6 +624,17 @@ function NotebookView({ source }: { source: Source }) {
                                         hasCode={hasCode}
                                         runAll={gate.runAll}
                                         onJump={jumpToCell}
+                                        files={
+                                            narrow
+                                                ? undefined
+                                                : {
+                                                      open: filesOpen,
+                                                      toggle: () =>
+                                                          filesOpen
+                                                              ? closeFiles()
+                                                              : setFilesNotebook(id),
+                                                  }
+                                        }
                                         search={
                                             searchEnabled
                                                 ? { open: search.open, onOpen: openSearch }
@@ -687,6 +708,7 @@ function NotebookView({ source }: { source: Source }) {
                             key="menu"
                             terminate={buttons.terminate}
                             onShare={canShare && narrow ? () => setDialog('share') : undefined}
+                            onFiles={narrow ? () => setFilesNotebook(id) : undefined}
                             onRename={() => setDialog('rename')}
                             onTerminate={() => setDialog('terminate')}
                             onDelete={() => setDeleting(true)}
@@ -864,6 +886,9 @@ function NotebookView({ source }: { source: Source }) {
                     onClose={() => setDeleting(false)}
                     onGone={() => navigate({ to: '/' })}
                 />
+            )}
+            {ready && !readOnly && (
+                <FilesPanel key={`files-${id}`} open={filesOpen} onClose={closeFiles} />
             )}
             <ScrollTop key="scroll-top" />
         </div>

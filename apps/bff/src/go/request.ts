@@ -4,7 +4,7 @@ import type { IdentityPaths, OnlineConfPaths, WorkspacePaths } from '@cdd/schema
 import { env } from '../env.ts';
 import { observeUpstream } from './metrics.ts';
 import { GoError } from './errors.ts';
-import { createGoFetch, GO_TIMEOUT_MS } from './fetch.ts';
+import { createGoFetch } from './fetch.ts';
 
 const identity = createClient<IdentityPaths>({
     transport: observeUpstream(
@@ -31,11 +31,11 @@ const onlineconf = createClient<OnlineConfPaths>({
  * @param err исключение транспорта или чтения ответа
  * @returns ошибка, которую нужно бросить
  */
-const toGoError = (err: unknown): unknown => {
+export const toGoError = (err: unknown): unknown => {
     const name = err instanceof Error ? err.name : '';
     if (name === 'AbortError') return err;
     if (name === 'TimeoutError') {
-        return new GoError('timeout', `Go не ответил за ${GO_TIMEOUT_MS} мс`);
+        return new GoError('timeout', 'Go не ответил вовремя');
     }
     return new GoError('network', 'Go недоступен');
 };

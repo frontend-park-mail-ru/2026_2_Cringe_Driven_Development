@@ -10,17 +10,20 @@ export const GO_TIMEOUT_MS = 5000;
  * @param key сервисный ключ BFF
  * @param tls настройки клиентского TLS
  */
-export function createGoFetch(
-    baseUrl: string,
-    key?: string,
-    tls?: BunFetchRequestInitTLS,
-): Transport {
+export function createGoFetch(baseUrl: string, key?: string, tls?: BunFetchRequestInitTLS) {
     const session = tls && new Bun.FetchSession({ tls });
-    return (path, init) => {
+    return (
+        path: Parameters<Transport>[0],
+        init: Parameters<Transport>[1],
+        timeoutMs: number | null = GO_TIMEOUT_MS,
+    ): Promise<Response> => {
         const headers = new Headers(init.headers);
         if (key) headers.set('X-BFF-Key', key);
-        const timeout = AbortSignal.timeout(GO_TIMEOUT_MS);
-        const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+        const timeout = timeoutMs === null ? undefined : AbortSignal.timeout(timeoutMs);
+        const signal =
+            init.signal && timeout
+                ? AbortSignal.any([init.signal, timeout])
+                : (init.signal ?? timeout);
         const url = `${baseUrl}${path}`;
         if (session) return session.fetch(url, { ...init, headers, signal, redirect: 'error' });
         return fetch(url, { ...init, headers, signal });

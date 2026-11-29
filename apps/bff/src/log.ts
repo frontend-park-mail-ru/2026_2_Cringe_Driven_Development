@@ -11,6 +11,9 @@ export function safePath(pathname: string): string {
     return rest.length > 0 && decodeSegment(first!).toLowerCase() === 'p' ? '/p/:token' : pathname;
 }
 
+/** Управление простоем HTTP-запроса. */
+export type Server = { timeout(req: Request, seconds: number): void };
+
 /**
  * Обёртка обработчика: одна строка access-лога JSON в stdout на запрос — `time`, `method`, `path`,
  * `status`, `ms`; `path` без query: в нём бывают входы запросов. Неожиданная ошибка пишется в stderr
@@ -19,14 +22,14 @@ export function safePath(pathname: string): string {
  * @returns обработчик с логом и безопасным 500
  */
 export function logged(
-    handler: (req: Request) => Response | Promise<Response>,
-): (req: Request) => Promise<Response> {
-    return async (req) => {
+    handler: (req: Request, server: Server) => Response | Promise<Response>,
+): (req: Request, server: Server) => Promise<Response> {
+    return async (req, server) => {
         const start = performance.now();
         const path = safePath(new URL(req.url).pathname);
         let res: Response;
         try {
-            res = await handler(req);
+            res = await handler(req, server);
         } catch (err) {
             console.error(
                 JSON.stringify({

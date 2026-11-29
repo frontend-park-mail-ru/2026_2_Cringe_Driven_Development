@@ -38,6 +38,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
     const { request } = event;
     const url = new URL(request.url);
+    // скачивание файла — тоже навигация: офлайн-страница не должна сохраниться под его именем
+    if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) return;
     const isOfflineFile =
         url.origin === self.location.origin && OFFLINE_FILES.includes(url.pathname);
     if (request.method !== 'GET' || (request.mode !== 'navigate' && !isOfflineFile)) return;

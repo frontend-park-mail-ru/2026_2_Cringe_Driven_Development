@@ -1,9 +1,11 @@
 // Точка входа BFF: запросы принимаются только после проверки конфигурации, шаблона и public.
+import { once } from 'node:events';
 import { dirname, join } from 'node:path';
 
 import { createBff } from './bff.ts';
 import { env } from './env.ts';
 import { loadClientAssets, loadPublicFiles } from './public.ts';
+import { createHttpServer } from './server.ts';
 import { loadTemplate } from './template.ts';
 
 /** Сколько ждать завершения текущих запросов при остановке. */
@@ -33,12 +35,13 @@ async function start(): Promise<void> {
         process.exit(1);
     }
 
-    const server = Bun.serve({
-        port: env.PORT,
-        ...createBff(template, publicFiles, adminTemplate),
-    });
+    const server = createHttpServer(
+        createBff(template, publicFiles, adminTemplate),
+        env.APP_ORIGIN,
+    );
+    await once(server.listen(env.PORT), 'listening');
     console.log(
-        JSON.stringify({ time: new Date().toISOString(), msg: 'listening', port: server.port }),
+        JSON.stringify({ time: new Date().toISOString(), msg: 'listening', port: env.PORT }),
     );
 
     let stopping = false;
@@ -46,9 +49,9 @@ async function start(): Promise<void> {
         if (stopping) return;
         stopping = true;
         /** Принудительная остановка, если текущие запросы не завершились к сроку */
-        const force = setTimeout(() => void server.stop(true), STOP_TIMEOUT_MS);
+        const force = setTimeout(() => server.closeAllConnections(), STOP_TIMEOUT_MS);
         // новые запросы не принимаются, текущие завершаются
-        await server.stop();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
         clearTimeout(force);
         process.exit(0);
     };

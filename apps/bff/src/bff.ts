@@ -2,11 +2,11 @@ import { type App, createApp } from './app.ts';
 import { createHtmlHandler } from './html.ts';
 
 /**
- * BFF целиком для `Bun.serve`: HTTP API, HTML, публичные файлы.
+ * BFF целиком: HTTP API, HTML, публичные файлы.
  * @param template проверенный HTML-шаблон клиента
  * @param publicFiles публичные файлы по имени
  * @param adminTemplate HTML админки OnlineConf
- * @returns `routes` и `fetch` для `Bun.serve`
+ * @returns обработчик HTTP-запросов
  */
 export function createBff(
     template: string,

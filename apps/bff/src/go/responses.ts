@@ -11,6 +11,7 @@ import {
     number,
     object,
     oneOf,
+    optional,
     onlineConfCard,
     onlineConfEvaluation,
     onlineConfFlags,
@@ -51,6 +52,9 @@ import type {
     TokenPair,
     TwoFactorSetupResponse,
     User,
+    WorkspaceDirectory,
+    WorkspaceEvents,
+    WorkspaceTransfer,
 } from '@cdd/schemas/types';
 
 const user = object({
@@ -298,6 +302,86 @@ export const stoppedResponse: Validator<{ stopped: true }> = validator(
 export const interruptResponse: Validator<{ interrupt_requested: true }> = validator(
     object({ interrupt_requested: literal(true) }),
 );
+
+const workspaceQuota = object({
+    capacity_bytes: int({ min: 0 }),
+    used_bytes: int({ min: 0 }),
+    available_bytes: int({ min: 0 }),
+    source: literal('filesystem'),
+});
+
+const workspaceEntry = object({
+    name: string(),
+    path: string(),
+    type: oneOf(['directory', 'file', 'symlink', 'unsupported']),
+    size_bytes: optional(nullable(int({ min: 0 }))),
+    modified_at: string(),
+    version: string({ min: 1 }),
+    actions: array(oneOf(['list', 'download', 'rename', 'delete'])),
+});
+
+const workspaceTransfer = object({
+    transfer_id: uuid,
+    direction: oneOf(['upload', 'download']),
+    path: string(),
+    size_bytes: int({ min: 0 }),
+    offset: int({ min: 0 }),
+    state: oneOf(['active', 'completed', 'cancelled', 'failed', 'expired', 'unknown']),
+});
+
+const workspaceEvents = object({
+    events: array(
+        object({
+            type: oneOf([
+                'created',
+                'updated',
+                'removed',
+                'renamed',
+                'directory_invalidated',
+                'quota_changed',
+                'resync_required',
+                'workspace_closed',
+                'transfer_updated',
+                'transfer_error',
+            ]),
+            seq: int({ min: 0 }),
+            path: optional(string()),
+            directory: optional(string()),
+            old_path: optional(string()),
+            new_path: optional(string()),
+            quota: optional(workspaceQuota),
+            transfer: optional(workspaceTransfer),
+            transfer_id: optional(uuid),
+            code: optional(string()),
+        }),
+    ),
+    seq: int({ min: 0 }),
+});
+
+/** Готовность рабочей директории и поколение, которое нужно передать в команду. */
+export const workspaceCheckResponse = validator(
+    object({ workspace_generation: uuid, ready: boolean }),
+);
+
+/** Страница каталога окружения. */
+export const workspaceDirectoryResponse: Validator<WorkspaceDirectory> = validator(
+    object({
+        path: string(),
+        items: array(workspaceEntry, { max: 500 }),
+        next_cursor: nullable(string()),
+        seq: int({ min: 0 }),
+        quota: workspaceQuota,
+    }),
+);
+
+/** Загрузка или скачивание. */
+export const workspaceTransferResponse: Validator<WorkspaceTransfer> = validator(workspaceTransfer);
+
+/** Страница событий файлов; подписка отвечает тем же: номер снимка и события после него. */
+export const workspaceEventsResponse: Validator<WorkspaceEvents> = validator(workspaceEvents);
+
+/** Результат, который не нужен: важен только успех. */
+export const workspaceDoneResponse: Validator<Record<string, unknown>> = validator(record);
 
 const comment = object({
     id: int({ min: 1 }),

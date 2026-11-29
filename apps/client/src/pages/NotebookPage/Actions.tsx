@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from '@cdd-team/react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from '@cdd-team/react';
 import { clsx } from '@cdd-team/clsx';
 import { isBffError, api } from '@api/bff';
 import { Button } from '@components/Button/Button';
@@ -9,14 +9,16 @@ import { Modal } from '@components/Modal/Modal';
 import { renameMeta } from '@stores/notebook';
 import { stopRuntime, useRuntimeStore } from '@stores/runtime';
 import { showToast } from '@stores/toast';
+import { FilesIcon } from './files/FilesIcon';
 import styles from './Actions.module.css';
 
 /** Свойства {@link NotebookMenu}. */
 interface NotebookMenuProps {
     /** «Завершить окружение»: доступна, недоступна или идёт завершение */
     terminate: 'enabled' | 'disabled' | 'stopping';
-    /** «Поделиться» первым пунктом: на узком экране кнопки в шапке нет */
+    /** На узком экране «Поделиться» и «Файлы» находятся в меню. */
     onShare?: () => void;
+    onFiles?: () => void;
     onRename: () => void;
     onTerminate: () => void;
     onDelete: () => void;
@@ -24,7 +26,7 @@ interface NotebookMenuProps {
 
 type Item = {
     key: string;
-    icon: IconName;
+    icon: IconName | ReactElement;
     label: string;
     disabled?: boolean;
     loading?: boolean;
@@ -33,12 +35,13 @@ type Item = {
 };
 
 /**
- * `⋯` «Действия с блокнотом» в шапке: поделиться (узкий экран), переименовать, завершить окружение, удалить. Стрелки
+ * `⋯` «Действия с блокнотом» в шапке: поделиться, открыть файлы (узкий экран), переименовать, завершить окружение, удалить. Стрелки
  * переводят фокус по пунктам, Escape закрывает меню и возвращает фокус на кнопку.
  */
 export function NotebookMenu({
     terminate,
     onShare,
+    onFiles,
     onRename,
     onTerminate,
     onDelete,
@@ -48,6 +51,16 @@ export function NotebookMenu({
     const items: Item[] = [
         ...(onShare
             ? [{ key: 'share', icon: 'share' as const, label: 'Поделиться', onSelect: onShare }]
+            : []),
+        ...(onFiles
+            ? [
+                  {
+                      key: 'files',
+                      icon: <FilesIcon key="icon" name="folder" />,
+                      label: 'Файлы',
+                      onSelect: onFiles,
+                  },
+              ]
             : []),
         { key: 'rename', icon: 'pencil', label: 'Переименовать', onSelect: onRename },
         {
@@ -113,7 +126,7 @@ export function NotebookMenu({
     };
 
     return (
-        <div ref={ref} className={styles.wrap}>
+        <div id="notebook-actions" ref={ref} className={styles.wrap}>
             <IconButton
                 key="toggle"
                 icon="more"
@@ -152,11 +165,13 @@ export function NotebookMenu({
                                 item.onSelect();
                             }}
                         >
-                            <Icon
-                                key="icon"
-                                name={item.loading ? 'spinner' : item.icon}
-                                className={clsx(item.loading && styles.spin)}
-                            />
+                            {item.loading ? (
+                                <Icon key="icon" name="spinner" className={styles.spin} />
+                            ) : typeof item.icon === 'string' ? (
+                                <Icon key="icon" name={item.icon} />
+                            ) : (
+                                item.icon
+                            )}
                             <span key="label">{item.label}</span>
                         </button>,
                     ])}

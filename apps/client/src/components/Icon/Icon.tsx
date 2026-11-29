@@ -5,6 +5,8 @@ import BackIcon from '@assets/icons/back.svg?react';
 import CheckIcon from '@assets/icons/check.svg?react';
 import CloseIcon from '@assets/icons/close.svg?react';
 import DotIcon from '@assets/icons/dot.svg?react';
+import DownloadIcon from '@assets/icons/download.svg?react';
+import FolderIcon from '@assets/icons/folder.svg?react';
 import DownIcon from '@assets/icons/down.svg?react';
 import EyeIcon from '@assets/icons/eye.svg?react';
 import EyeSlashIcon from '@assets/icons/eye-slash.svg?react';
@@ -55,6 +57,8 @@ const ICONS = {
     help: HelpIcon,
     square: SquareIcon,
     file: FileIcon,
+    folder: FolderIcon,
+    download: DownloadIcon,
     search: SearchIcon,
     more: MoreIcon,
     power: PowerIcon,

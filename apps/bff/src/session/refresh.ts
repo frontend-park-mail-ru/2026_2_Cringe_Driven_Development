@@ -13,7 +13,8 @@ export class SessionEnded extends Error {
     }
 }
 
-const CACHE_MS = 10_000;
+/** Дольше любого ограниченного вызова Go (файлы — 35 с): новая cookie приходит только с его ответом. */
+const CACHE_MS = 60_000;
 /** Одновременные refresh одного токена (HTML и RPC, вкладки) — один вызов Go. */
 const inflight = new Map<string, Promise<SessionData>>();
 
@@ -39,7 +40,7 @@ async function sha256(value: string): Promise<string> {
 
 /**
  * Обновляет токены в Go. Одновременные вызовы с одним refresh-токеном получают один результат;
- * удачный держится 10 с, неудачный сразу забывается. 401 от Go — `SessionEnded`, прочие сбои —
+ * удачный держится {@link CACHE_MS}, неудачный сразу забывается. 401 от Go — `SessionEnded`, прочие сбои —
  * `GoError`.
  * @param refresh refresh-токен сессии
  * @param requestId `X-Request-ID` для Go

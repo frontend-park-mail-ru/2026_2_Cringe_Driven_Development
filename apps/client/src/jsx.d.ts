@@ -1,4 +1,4 @@
-// В JSX-типах @cdd-team/react нет <mark> и <search> (поиск по блокноту) и <iframe> (встраивание /embed/*)
+// Нативные теги, которых пока нет в JSX-типах @cdd-team/react.
 import type { BaseHTMLAttributes } from '@cdd-team/react';
 
 declare module '@cdd-team/react/jsx-runtime' {
@@ -6,6 +6,8 @@ declare module '@cdd-team/react/jsx-runtime' {
         interface IntrinsicElements {
             mark: BaseHTMLAttributes<HTMLElement>;
             search: BaseHTMLAttributes<HTMLElement>;
+            output: BaseHTMLAttributes<HTMLOutputElement>;
+            progress: BaseHTMLAttributes<HTMLProgressElement> & { max?: number; value?: number };
             iframe: BaseHTMLAttributes<HTMLIFrameElement> & { src?: string; title?: string };
         }
     }

@@ -1,4 +1,4 @@
-import type { ReactNode } from '@cdd-team/react';
+import type { ReactElement, ReactNode } from '@cdd-team/react';
 import { clsx } from '@cdd-team/clsx';
 import { Icon, type IconName } from '@components/Icon/Icon';
 import styles from './Button.module.css';
@@ -26,7 +26,7 @@ interface ButtonProps {
     /** Растянуть на ширину родителя */
     block?: boolean;
     /** Иконка перед текстом (свойство Icon в макете) */
-    icon?: IconName;
+    icon?: IconName | ReactElement;
     className?: string;
     /** Кнопка открывает панель: открыта ли она сейчас (`aria-expanded`) */
     expanded?: boolean;
@@ -76,7 +76,9 @@ export function Button({
             }}
         >
             {loading && <Icon key="spinner" name="spinner" className={styles.spinner} />}
-            {icon && !loading && <Icon key="icon" name={icon} size={14} />}
+            {icon &&
+                !loading &&
+                (typeof icon === 'string' ? <Icon key="icon" name={icon} size={14} /> : icon)}
             <span key="label">{children}</span>
         </button>
     );

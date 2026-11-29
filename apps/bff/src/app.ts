@@ -1,8 +1,9 @@
+import { DOWNLOAD_PATH, downloadFile } from './download.ts';
 import { errorBody, ApiError } from './errors.ts';
 import { upstreamMetrics } from './go/metrics.ts';
-import { serveRoute } from './http.ts';
+import { serveRoute, type Route } from './http.ts';
 import { HTML_HEADERS } from './html.ts';
-import { logged } from './log.ts';
+import { logged, type Server } from './log.ts';
 import { pageOf } from './pages.ts';
 import { routes } from './router/index.ts';
 
@@ -13,11 +14,10 @@ export type AppDeps = {
     html?: (req: Request) => Promise<Response>;
 };
 
-/** Маршруты и обработчик остальных запросов для `Bun.serve`. */
-export type App = {
-    routes: Bun.Serve.Routes<undefined, string>;
-    fetch: (req: Request) => Promise<Response>;
-};
+/** Обработчик HTTP-запросов BFF. */
+export type App = (req: Request, server: Server) => Promise<Response>;
+
+type RouteTable = Record<string, Partial<Record<'GET' | 'POST', App>>>;
 
 /** Поисковым роботам не обходить API; клиентские страницы и ассеты не закрыты */
 const ROBOTS_TXT = 'User-agent: *\nDisallow: /api/\n';
@@ -30,28 +30,40 @@ const notFound = (): Response =>
     new Response('Not Found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
 
 /**
- * Приложение для `Bun.serve`. В `routes`: `/health` (без лога; другие методы — 404 тоже без лога), HTTP API по таблице маршрутов,
- * `/robots.txt` (без сессии и Go, при любом `Accept`) и публичные файлы. HEAD GET-маршрута Bun
- * обслуживает тем же обработчиком и отбрасывает тело; HEAD POST-маршрута и неверный метод уходят
- * в `fetch`. В `fetch`: `/api` и `/api/*` — JSON 404 (в Go не уходят), GET/HEAD с
+ * Приложение BFF. HEAD обслуживается обработчиком GET. На неизвестных `/api` и `/api/*`
+ * ответ JSON 404. На GET/HEAD с
  * `Accept: text/html` — HTML (`/onlineconf` и `/onlineconf/*` — админка OnlineConf после проверки
  * роли, на неизвестный адрес — со статусом 404), остальное — 404.
- * @returns маршруты и `fetch`
+ * @returns обработчик запросов
  */
 export function createApp(deps: AppDeps): App {
-    const table: Record<
-        string,
-        Partial<Record<'GET' | 'POST', (req: Request) => Promise<Response>>>
-    > = {};
-    for (const r of routes) {
-        (table[r.path] ??= {})[r.method] = logged((req) => serveRoute(r, req));
+    const table: RouteTable = Object.create(null);
+    table['/health'] = {
+        GET: async () =>
+            new Response('ok', {
+                headers: { 'Content-Type': 'text/plain; charset=UTF-8' },
+            }),
+    };
+    table['/metrics'] = { GET: async () => upstreamMetrics() };
+    table['/robots.txt'] = {
+        GET: logged(
+            () =>
+                new Response(ROBOTS_TXT, {
+                    headers: { 'Content-Type': 'text/plain; charset=UTF-8' },
+                }),
+        ),
+    };
+    for (const r of routes as readonly Route[]) {
+        (table[r.path] ??= {})[r.method] = logged((req, server) => {
+            if (r.idleTimeout) server.timeout(req, r.idleTimeout);
+            return serveRoute(r, req);
+        });
     }
 
-    const files: App['routes'] = {};
     for (const [name, file] of deps.publicFiles) {
         /** Заголовки явно: у HEAD нет тела, и тип и размер BunFile без них теряются */
         const headers = { 'Content-Type': file.type, 'Content-Length': String(file.size) };
-        files[`/${name}`] = { GET: logged(() => new Response(file, { headers })) };
+        table[`/${name}`] = { GET: logged(() => new Response(file, { headers })) };
     }
 
     const fallback = logged((req) => {
@@ -66,27 +78,16 @@ export function createApp(deps: AppDeps): App {
         });
     });
 
-    return {
-        routes: {
-            '/health': {
-                GET: () =>
-                    new Response('ok', {
-                        headers: { 'Content-Type': 'text/plain; charset=UTF-8' },
-                    }),
-            },
-            '/metrics': { GET: upstreamMetrics },
-            ...table,
-            '/robots.txt': {
-                GET: logged(
-                    () =>
-                        new Response(ROBOTS_TXT, {
-                            headers: { 'Content-Type': 'text/plain; charset=UTF-8' },
-                        }),
-                ),
-            },
-            ...files,
-        },
-        fetch: async (req) =>
-            new URL(req.url).pathname === '/health' ? notFound() : fallback(req),
+    const download = logged(downloadFile);
+    const pattern = new URLPattern({ pathname: DOWNLOAD_PATH });
+
+    return async (req, server) => {
+        const { pathname } = new URL(req.url);
+        const method = req.method === 'HEAD' ? 'GET' : req.method;
+        const route = method === 'GET' || method === 'POST' ? table[pathname]?.[method] : undefined;
+        if (route) return route(req, server);
+        if (pathname === '/health') return notFound();
+        if (pattern.test({ pathname })) return download(req, server);
+        return fallback(req, server);
     };
 }
