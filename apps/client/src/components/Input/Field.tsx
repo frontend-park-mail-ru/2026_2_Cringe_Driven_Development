@@ -12,8 +12,6 @@ export interface FieldProps {
     /** Имя поля в форме */
     name: string;
     value: string;
-    /** Подсказка под полем; ошибка показывается вместо неё */
-    hint?: string;
     /** Текст ошибки: красная граница, иконка и сообщение под полем */
     error?: string;
     /** Состояние Disabled: поле полупрозрачное и не редактируется */
@@ -23,18 +21,18 @@ export interface FieldProps {
 }
 
 /**
- * ARIA-атрибуты контрола поля: ошибка и подсказка под полем.
+ * ARIA-атрибуты контрола поля: ошибка под полем.
  * @returns `aria-invalid` и `aria-describedby` для spread в контрол
  */
-export function fieldAria({ id, hint, error }: FieldProps) {
+export function fieldAria({ id, error }: FieldProps) {
     return {
         'aria-invalid': error ? true : undefined,
-        'aria-describedby': error || hint ? `${id}-message` : undefined,
+        'aria-describedby': error ? `${id}-message` : undefined,
     };
 }
 
 /**
- * Обёртка поля в оформлении {@link Input}: подпись, контрол и строка подсказки или ошибки. Строка
+ * Обёртка поля в оформлении {@link Input}: подпись, контрол и строка ошибки. Строка
  * есть, даже пустая: форма не прыгает при валидации.
  */
 export function Field({
@@ -49,7 +47,7 @@ export function Field({
     /** Сам контрол */
     children: ReactNode;
 }) {
-    const { id, label, hint, error, disabled = false } = field;
+    const { id, label, error, disabled = false } = field;
     return (
         <div className={clsx(styles.input, error && styles.error, disabled && styles.disabled)}>
             <label key="label" className={styles.label} htmlFor={id}>
@@ -60,13 +58,9 @@ export function Field({
             </div>
             <p key="message" id={`${id}-message`} className={styles.message}>
                 {error && <Icon key="icon" name="alert" />}
-                {error ? (
+                {error && (
                     <span key="error" className={styles.messageText} role="alert">
                         {error}
-                    </span>
-                ) : (
-                    <span key="hint" className={styles.messageText}>
-                        {hint ?? ''}
                     </span>
                 )}
             </p>

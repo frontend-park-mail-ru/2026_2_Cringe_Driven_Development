@@ -8,7 +8,6 @@ declare module '@cdd-team/react/jsx-runtime' {
             search: BaseHTMLAttributes<HTMLElement>;
             output: BaseHTMLAttributes<HTMLOutputElement>;
             progress: BaseHTMLAttributes<HTMLProgressElement> & { max?: number; value?: number };
-            iframe: BaseHTMLAttributes<HTMLIFrameElement> & { src?: string; title?: string };
         }
     }
 }

@@ -12,8 +12,6 @@ export const PAGES = {
     notebook: 'notebooks/$notebookId',
     shared: 'p/$token',
     profile: 'profile',
-    uiKit: 'ui-kit',
-    embedPreview: 'embed/preview',
     notFound: '404',
 } as const;
 
