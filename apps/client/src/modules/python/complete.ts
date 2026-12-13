@@ -78,7 +78,9 @@ export function complete(
     });
     cache = next;
 
-    const items = [...names].filter((name) => name !== prefix && name.startsWith(prefix)).sort();
+    const items = [...names]
+        .filter((name) => name !== prefix && name.startsWith(prefix))
+        .toSorted();
     return items.length > 0 ? { from, to, prefix, items } : null;
 }
 

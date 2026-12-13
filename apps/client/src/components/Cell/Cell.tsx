@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from '@cdd-team/react';
 import type { Cell as CellData } from '@api/bff';
+import type { Completion } from '@modules/python/complete';
 import { Icon } from '@components/Icon/Icon';
 import { IconButton } from '@components/IconButton/IconButton';
 import { Markdown } from '@modules/markdown/Markdown';
@@ -16,6 +17,7 @@ import {
     type TextEdit,
 } from './indentation';
 import { isEditing } from './editing';
+import { suggestionId, Suggestions } from './Suggestions';
 import styles from './Cell.module.css';
 
 /** Высота редактора по содержимому: своей вертикальной прокрутки нет, прокручивается страница. */
@@ -85,6 +87,20 @@ function indentEdit(
     return undefined;
 }
 
+/** Идёт вставка подсказки: её собственный ввод список заново не открывает */
+let accepting = false;
+
+/** Открытый список подсказок: для какого текста и курсора он посчитан */
+interface Suggesting {
+    completion: Completion;
+    text: string;
+    caret: number;
+    active: number;
+}
+
+/** Клавиши, которые двигают курсор без ввода: список закрывается */
+const CARET_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
+
 const editorOf = (id: string): HTMLTextAreaElement | null => {
     const element = document.getElementById(cellEditorId(id));
     return element instanceof HTMLTextAreaElement ? element : null;
@@ -139,6 +155,8 @@ interface CellProps {
     commentsOpen?: boolean;
     /** Панель при просмотре появляется у выбранной ячейки, а не видна всегда, как на таче */
     hoverActions?: boolean;
+    /** Подсказки для кода по тексту редактора и курсору; нет — подсказок нет */
+    suggest?: (text: string, caret: number) => Completion | null;
 }
 
 /**
@@ -174,6 +192,7 @@ export function Cell({
     onComment,
     commentsOpen = false,
     hoverActions = false,
+    suggest,
 }: CellProps) {
     const isCode = cell.kind === 'code';
     const isRaw = cell.kind === 'raw';
@@ -185,6 +204,58 @@ export function Cell({
     /** Больше лимита исходник не прячется за просмотром */
     const editing = isEditing(cell.kind, { readOnly, edit: mode.value === 'edit', tooLarge });
     const hintId = `${cellEditorId(cell.id)}-hint`;
+    const listId = `${cellEditorId(cell.id)}-suggestions`;
+    const layerId = `${cellEditorId(cell.id)}-highlight`;
+    const [suggesting, setSuggesting] = useState<Suggesting | null>(null);
+    const canSuggest = isCode && editing && suggest !== undefined;
+
+    // текст сменился не вводом в поле или подсказки стали недоступны: список устарел
+    useLayoutEffect(() => {
+        if (suggesting && (!canSuggest || text !== suggesting.text)) setSuggesting(null);
+    }, [canSuggest, text, suggesting]);
+
+    /** Вставка варианта вместо слова у курсора; устаревший список только закрывается */
+    const accept = (editor: HTMLTextAreaElement, index: number) => {
+        setSuggesting(null);
+        if (!suggesting) return;
+        const { completion, text: before, caret } = suggesting;
+        const { selectionStart, selectionEnd } = editor;
+        if (editor.value !== before || selectionStart !== caret || selectionEnd !== caret) return;
+        const name = completion.items[index]!;
+        const end = completion.from + name.length;
+        accepting = true;
+        try {
+            applyEdit(editor, {
+                from: completion.from,
+                to: completion.to,
+                text: name,
+                selectionStart: end,
+                selectionEnd: end,
+            });
+        } finally {
+            accepting = false;
+        }
+    };
+
+    /** После ввода: набор открывает или обновляет список, удаление только обновляет открытый */
+    const updateSuggestions = (editor: HTMLTextAreaElement, event: InputEvent) => {
+        const { value, selectionStart, selectionEnd } = editor;
+        const typing =
+            event.inputType === 'insertText' ||
+            (suggesting !== null && event.inputType.startsWith('delete'));
+        if (
+            accepting ||
+            !canSuggest ||
+            event.isComposing ||
+            !typing ||
+            selectionStart !== selectionEnd
+        ) {
+            setSuggesting(null);
+            return;
+        }
+        const completion = suggest(value, selectionStart);
+        setSuggesting(completion && { completion, text: value, caret: selectionStart, active: 0 });
+    };
 
     useLayoutEffect(() => {
         if (startEditing) setMode({ value: 'edit', refocus: true });
@@ -244,28 +315,32 @@ export function Cell({
             aria-label={isCode ? 'Код ячейки' : 'Текст ячейки'}
             aria-describedby={hintId}
             aria-invalid={tooLarge}
+            aria-autocomplete={canSuggest ? 'list' : undefined}
+            aria-controls={suggesting ? listId : undefined}
+            aria-activedescendant={suggesting ? suggestionId(listId, suggesting.active) : undefined}
             onFocus={() => {
                 // исходник больше лимита виден и без режима: фокус в нём — редактирование
                 if (!isCode && mode.value !== 'edit') setMode({ value: 'edit', refocus: false });
                 onFocus();
             }}
             onBlur={(event) => {
+                setSuggesting(null);
                 tabReleased.delete(event.target as HTMLTextAreaElement);
                 onCommit();
             }}
             onMouseDown={(event) => {
+                setSuggesting(null);
                 tabReleased.delete(event.target as HTMLTextAreaElement);
             }}
             onPaste={onPaste}
             onScroll={(event) => {
                 if (isCode) syncHighlight(event.target as HTMLTextAreaElement);
             }}
-            onInput={(event) =>
-                onInput(
-                    (event.target as HTMLTextAreaElement).value,
-                    (event as InputEvent).isComposing,
-                )
-            }
+            onInput={(event) => {
+                const target = event.target as HTMLTextAreaElement;
+                onInput(target.value, (event as InputEvent).isComposing);
+                updateSuggestions(target, event as InputEvent);
+            }}
             onCompositionEnd={(event) => {
                 onInput((event.target as HTMLTextAreaElement).value, false);
                 onCommit();
@@ -275,6 +350,28 @@ export function Cell({
                 if (event.isComposing) return;
                 // нажатие самого Shift перед Shift+Tab не сбрасывает отпущенный Tab
                 if (event.key === 'Shift') return;
+                if (suggesting && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                    const last = suggesting.completion.items.length - 1;
+                    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+                    if (step) {
+                        event.preventDefault();
+                        const active = Math.max(0, Math.min(last, suggesting.active + step));
+                        setSuggesting({ ...suggesting, active });
+                        return;
+                    }
+                    // Esc закрывает только список: выход из поля — следующими Esc и Tab
+                    if (event.key === 'Escape') {
+                        event.preventDefault();
+                        setSuggesting(null);
+                        return;
+                    }
+                    if ((event.key === 'Tab' || event.key === 'Enter') && !event.shiftKey) {
+                        event.preventDefault();
+                        accept(target, suggesting.active);
+                        return;
+                    }
+                }
+                if (CARET_KEYS.has(event.key)) setSuggesting(null);
                 if (tabReleased.delete(target) && event.key === 'Tab') return;
                 // Esc отпускает Tab и в Markdown: исходник больше лимита не уходит в просмотр
                 if (event.key === 'Escape') tabReleased.add(target);
@@ -374,10 +471,29 @@ export function Cell({
                 ) : editing && isCode ? (
                     // Текст textarea прозрачный: виден подсвеченный исходник под ней
                     <div key="code" className={styles.codeEditor}>
-                        <pre key="highlight" className={styles.highlight} aria-hidden="true">
+                        <pre
+                            key="highlight"
+                            id={layerId}
+                            className={styles.highlight}
+                            aria-hidden="true"
+                        >
                             <Python key="code" source={text} marks={marks} />
                         </pre>
                         {editor}
+                        {suggesting && (
+                            <Suggestions
+                                key="suggestions"
+                                id={listId}
+                                layerId={layerId}
+                                from={suggesting.completion.from}
+                                items={suggesting.completion.items}
+                                active={suggesting.active}
+                                onPick={(index) => {
+                                    const element = editorOf(cell.id);
+                                    if (element) accept(element, index);
+                                }}
+                            />
+                        )}
                     </div>
                 ) : editing ? (
                     // Как у кода: текст рисует слой под прозрачной textarea — с совпадениями поиска

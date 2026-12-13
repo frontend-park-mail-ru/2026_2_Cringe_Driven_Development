@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import type { Cell } from '@api/bff';
 import { codeSources, complete } from './complete';
 
+const cell = (id: string, kind: Cell['kind'], source: string) => ({ id, kind, source }) as Cell;
+
 /** Исходник с курсором на месте `|` */
 const run = (code: string, others: string[] = []) => {
     const caret = code.indexOf('|');
@@ -73,7 +75,6 @@ test('удалённая ячейка не оставляет имён', () => {
 });
 
 test('кодовые ячейки: черновик вместо source, без Markdown и raw', () => {
-    const cell = (id: string, kind: Cell['kind'], source: string) => ({ id, kind, source }) as Cell;
     const cells = [
         cell('a', 'code', 'a = 1'),
         cell('b', 'markdown', 'md'),
