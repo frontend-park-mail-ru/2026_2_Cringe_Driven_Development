@@ -528,22 +528,20 @@ function NotebookView({ source }: { source: Source }) {
         if (search.jump > 0) scrollToCurrent();
     }, [search.jump]);
     const pageRef = useRef<HTMLDivElement>(null);
-    /** Шапка и на телефоне панель поиска под ней: прилипают к верху вместе */
-    const topRef = useRef<HTMLDivElement>(null);
     // прокрутка к совпадению и ячейке не прячет их под прилипшей шапкой: её высота меняется с
     // панелью поиска и с переносом статуса на телефоне
     useLayoutEffect(() => {
         const page = pageRef.current;
-        const top = topRef.current;
-        if (!page || !top) return;
+        const header = page?.querySelector('header');
+        if (!page || !header) return;
         const observer = new ResizeObserver(() => {
-            const offset = parseFloat(getComputedStyle(top).top) || 0;
+            const top = parseFloat(getComputedStyle(header).top) || 0;
             page.style.setProperty(
                 '--search-margin',
-                `${offset + top.offsetHeight + SEARCH_GAP}px`,
+                `${top + header.offsetHeight + SEARCH_GAP}px`,
             );
         });
-        observer.observe(top);
+        observer.observe(header);
         return () => {
             observer.disconnect();
             page.style.removeProperty('--search-margin');
@@ -616,150 +614,142 @@ function NotebookView({ source }: { source: Source }) {
         ...notebook.orphans.map((orphan) => ({ at: orphan.index - 0.5, orphan })),
     ].toSorted((a, b) => a.at - b.at);
 
-    /** На десктопе — строка в шапке, на телефоне — блок под ней на всю ширину */
-    const searchBar = search.open && (
-        <SearchBar
-            key="search"
-            id={SEARCH_PANEL_ID}
-            inputId={SEARCH_INPUT_ID}
-            label="Поиск по блокноту"
-            query={search.query}
-            current={search.current}
-            total={search.total}
-            onQuery={search.setQuery}
-            onNext={search.next}
-            onPrev={search.prev}
-            onClose={closeSearch}
-        />
-    );
-
     return (
         <div ref={pageRef} className={styles.page}>
             <Space key="space" />
             <div key="content" className={styles.content}>
-                <div key="top" ref={topRef} className={styles.top}>
-                    <Header
-                        key="header"
-                        panel={!narrow && searchBar}
-                        toolbar={
-                            !broken &&
-                            (readOnly ? (
-                                searchEnabled && (
-                                    <ReadActions
-                                        search={{ open: search.open, onOpen: openSearch }}
-                                    />
-                                )
-                            ) : (
-                                <>
-                                    <div key="chips" className={styles.toolChips}>
-                                        <AddCellChips
-                                            codeId={ADD_CODE_ID}
-                                            disabled={!ready || addDisabled}
-                                            onAdd={handleAdd}
-                                        />
-                                    </div>
-                                    {ready && (
-                                        <RuntimeActions
-                                            key="runtime"
-                                            hasCode={hasCode}
-                                            runAll={gate.runAll}
-                                            onJump={jumpToCell}
-                                            files={
-                                                narrow
-                                                    ? undefined
-                                                    : {
-                                                          open: filesOpen,
-                                                          toggle: () =>
-                                                              filesOpen
-                                                                  ? closeFiles()
-                                                                  : setFilesNotebook(id),
-                                                      }
-                                            }
-                                            search={
-                                                searchEnabled
-                                                    ? { open: search.open, onOpen: openSearch }
-                                                    : undefined
-                                            }
-                                        />
-                                    )}
-                                </>
-                            ))
-                        }
-                    >
-                        <IconButton
-                            key="back"
-                            icon="back"
-                            label="К списку блокнотов"
-                            onClick={() => navigate({ to: '/' })}
-                        />
-                        <LogoMark
-                            key="mark"
-                            className={styles.mark}
-                            width={24}
-                            height={24}
-                            aria-hidden="true"
-                        />
-                        <div key="heading" className={styles.heading}>
-                            <h1 key="title" className={styles.title} title={title}>
-                                {title}
-                            </h1>
-                            {ready && (
-                                <p key="meta" className={styles.meta}>
-                                    <span key="count">
-                                        {`${plural(cells.length, 'ячейка', 'ячейки', 'ячеек')} · ${commentsLabel(totalComments(commentCounts, cells))}`}
-                                    </span>
-                                    {/* на узком экране бейдж в ряду шапки сжал бы название */}
-                                    {view?.badge && narrow && (
-                                        <Badge key="badge">{view.badge}</Badge>
-                                    )}
-                                    {execution && (
-                                        <SaveStatus
-                                            key="run"
-                                            tone={execution.tone}
-                                            text={
-                                                elapsed !== undefined &&
-                                                execution.text === 'Выполняется'
-                                                    ? `${execution.text} · ${elapsed} с`
-                                                    : execution.text
-                                            }
-                                        />
-                                    )}
-                                    {status && (
-                                        <SaveStatus
-                                            key="status"
-                                            tone={status.tone}
-                                            text={status.text}
-                                        />
-                                    )}
-                                </p>
-                            )}
-                        </div>
-                        {view?.badge && !narrow && <Badge key="badge">{view.badge}</Badge>}
-                        {ready && canShare && !narrow && (
-                            <Button
-                                key="share"
-                                variant="secondary"
-                                icon="share"
-                                onClick={() => setDialog('share')}
-                            >
-                                Поделиться
-                            </Button>
-                        )}
-                        {ready && !readOnly && (
-                            <NotebookMenu
-                                key="menu"
-                                terminate={buttons.terminate}
-                                onShare={canShare && narrow ? () => setDialog('share') : undefined}
-                                onFiles={narrow ? () => setFilesNotebook(id) : undefined}
-                                onRename={() => setDialog('rename')}
-                                onTerminate={() => setDialog('terminate')}
-                                onDelete={() => setDeleting(true)}
+                <Header
+                    key="header"
+                    panel={
+                        search.open && (
+                            <SearchBar
+                                key="search"
+                                id={SEARCH_PANEL_ID}
+                                inputId={SEARCH_INPUT_ID}
+                                label="Поиск по блокноту"
+                                query={search.query}
+                                current={search.current}
+                                total={search.total}
+                                onQuery={search.setQuery}
+                                onNext={search.next}
+                                onPrev={search.prev}
+                                onClose={closeSearch}
                             />
+                        )
+                    }
+                    toolbar={
+                        !broken &&
+                        (readOnly ? (
+                            searchEnabled && (
+                                <ReadActions search={{ open: search.open, onOpen: openSearch }} />
+                            )
+                        ) : (
+                            <>
+                                <div key="chips" className={styles.toolChips}>
+                                    <AddCellChips
+                                        codeId={ADD_CODE_ID}
+                                        disabled={!ready || addDisabled}
+                                        onAdd={handleAdd}
+                                    />
+                                </div>
+                                {ready && (
+                                    <RuntimeActions
+                                        key="runtime"
+                                        hasCode={hasCode}
+                                        runAll={gate.runAll}
+                                        onJump={jumpToCell}
+                                        files={
+                                            narrow
+                                                ? undefined
+                                                : {
+                                                      open: filesOpen,
+                                                      toggle: () =>
+                                                          filesOpen
+                                                              ? closeFiles()
+                                                              : setFilesNotebook(id),
+                                                  }
+                                        }
+                                        search={
+                                            searchEnabled
+                                                ? { open: search.open, onOpen: openSearch }
+                                                : undefined
+                                        }
+                                    />
+                                )}
+                            </>
+                        ))
+                    }
+                >
+                    <IconButton
+                        key="back"
+                        icon="back"
+                        label="К списку блокнотов"
+                        onClick={() => navigate({ to: '/' })}
+                    />
+                    <LogoMark
+                        key="mark"
+                        className={styles.mark}
+                        width={24}
+                        height={24}
+                        aria-hidden="true"
+                    />
+                    <div key="heading" className={styles.heading}>
+                        <h1 key="title" className={styles.title} title={title}>
+                            {title}
+                        </h1>
+                        {ready && (
+                            <p key="meta" className={styles.meta}>
+                                <span key="count">
+                                    {`${plural(cells.length, 'ячейка', 'ячейки', 'ячеек')} · ${commentsLabel(totalComments(commentCounts, cells))}`}
+                                </span>
+                                {/* на узком экране бейдж в ряду шапки сжал бы название */}
+                                {view?.badge && narrow && <Badge key="badge">{view.badge}</Badge>}
+                                {execution && (
+                                    <SaveStatus
+                                        key="run"
+                                        tone={execution.tone}
+                                        text={
+                                            elapsed !== undefined &&
+                                            execution.text === 'Выполняется'
+                                                ? `${execution.text} · ${elapsed} с`
+                                                : execution.text
+                                        }
+                                    />
+                                )}
+                                {status && (
+                                    <SaveStatus
+                                        key="status"
+                                        tone={status.tone}
+                                        text={status.text}
+                                    />
+                                )}
+                            </p>
                         )}
-                        <ProfileLink key="profile" />
-                    </Header>
-                    {narrow && searchBar}
-                </div>
+                    </div>
+                    {view?.badge && !narrow && <Badge key="badge">{view.badge}</Badge>}
+                    {ready && canShare && !narrow && (
+                        <Button
+                            key="share"
+                            variant="secondary"
+                            icon="share"
+                            onClick={() => setDialog('share')}
+                        >
+                            Поделиться
+                        </Button>
+                    )}
+                    {ready && !readOnly && (
+                        <NotebookMenu
+                            key="menu"
+                            terminate={buttons.terminate}
+                            onShare={canShare && narrow ? () => setDialog('share') : undefined}
+                            onFiles={narrow ? () => setFilesNotebook(id) : undefined}
+                            onRename={() => setDialog('rename')}
+                            onTerminate={() => setDialog('terminate')}
+                            onDelete={() => setDeleting(true)}
+                        />
+                    )}
+                    <ProfileLink key="profile" />
+                </Header>
                 {load === 'loading' && (
                     <ul
                         key="skeletons"
