@@ -29,6 +29,7 @@ export const UNAVAILABLE_HTML =
  * @param data пользователь или `null`, на странице своего блокнота — и данные блокнота
  * @param headers заголовки ответа, уже с `Set-Cookie` сессии
  * @param status 200, для страницы `/404` — 404
+ * @param page страница адреса: `<link data-pages="…">` без неё в списке удаляется
  * @returns ответ с `Cache-Control: private, no-store`
  */
 export function renderBootstrap(
@@ -36,6 +37,7 @@ export function renderBootstrap(
     data: BootstrapData,
     headers: Headers,
     status = 200,
+    page?: Page,
 ): Response {
     const json = serializeJsonForHtml(data);
     for (const [name, value] of Object.entries(HTML_HEADERS)) headers.set(name, value);
@@ -43,6 +45,12 @@ export function renderBootstrap(
         .on('script#bootstrap', {
             element(el) {
                 el.setInnerContent(json, { html: true });
+            },
+        })
+        .on('link[data-pages]', {
+            element(el) {
+                const pages = el.getAttribute('data-pages')!.split(' ');
+                if (!page || !pages.includes(page)) el.remove();
             },
         })
         .transform(new Response(template, { status, headers }));
@@ -192,6 +200,7 @@ export function createHtmlHandler(
             },
             headers,
             status,
+            page,
         );
     };
 }
