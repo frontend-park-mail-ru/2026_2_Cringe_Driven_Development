@@ -1,3 +1,4 @@
+import { clsx } from '@cdd-team/clsx';
 import { useEffect, useRef } from '@cdd-team/react';
 import { Icon } from '@components/Icon/Icon';
 import { IconButton } from '@components/IconButton/IconButton';
@@ -39,7 +40,7 @@ export function SearchBar({
     onPrev,
     onClose,
 }: SearchBarProps) {
-    /** Панель: Esc закрывает её из поля и с её кнопок */
+    /** Панель: Esc закрывает её из поля и с её кнопок, нажатие кнопки не уводит фокус из поля */
     const barRef = useRef<HTMLElement>(null);
     useEffect(() => {
         const bar = barRef.current;
@@ -49,14 +50,26 @@ export function SearchBar({
             event.preventDefault();
             onClose();
         };
+        // кнопки панели не забирают фокус у поля: на таче клавиатура не мигает и не прячется
+        const keepFocus = (event: MouseEvent) => {
+            if ((event.target as Element).closest('button')) event.preventDefault();
+        };
         bar.addEventListener('keydown', handleKey);
-        return () => bar.removeEventListener('keydown', handleKey);
+        bar.addEventListener('mousedown', keepFocus);
+        return () => {
+            bar.removeEventListener('keydown', handleKey);
+            bar.removeEventListener('mousedown', keepFocus);
+        };
     }, [onClose]);
     /** После нажатия кнопки панели ввод продолжается в поле */
     const focusInput = (): void => document.getElementById(inputId)?.focus();
     const status = !query ? '' : total > 0 ? `${current} из ${total}` : 'Ничего не найдено';
     return (
-        <search ref={barRef} id={id} className={styles.bar}>
+        <search
+            ref={barRef}
+            id={id}
+            className={clsx(styles.bar, query && total === 0 && styles.nothing)}
+        >
             <div key="field" className={styles.field}>
                 <Icon key="icon" name="search" className={styles.icon} />
                 <input
@@ -99,6 +112,7 @@ export function SearchBar({
             </div>
             <IconButton
                 key="prev"
+                className={styles.nav}
                 icon="up"
                 label="Предыдущее совпадение"
                 disabled={total === 0}
@@ -109,6 +123,7 @@ export function SearchBar({
             />
             <IconButton
                 key="next"
+                className={styles.nav}
                 icon="down"
                 label="Следующее совпадение"
                 disabled={total === 0}

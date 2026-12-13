@@ -5,7 +5,7 @@
     border-radius: 4px;
     font: inherit;
     /* шапка прилипает к верху: прокрутка к совпадению не прячет его под ней (--search-margin — у страницы) */
-    scroll-margin: var(--search-margin) 0 96px;
+    scroll-margin: var(--search-margin) 0 calc(96px + var(--keyboard-inset));
 }
 
 .match {

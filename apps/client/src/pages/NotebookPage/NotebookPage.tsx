@@ -328,7 +328,6 @@ function NotebookView({ source }: { source: Source }) {
     const [focusTarget, setFocusTarget] = useState<{ id: string | undefined } | null>(null);
     /** Созданная в этой сессии ячейка: Markdown в ней сразу открывается для ввода */
     const [fresh, setFresh] = useState<string | undefined>(undefined);
-    /** На тач-устройстве нет поиска по блокноту: работает поиск браузера */
     const touch = useTouchDevice();
     const forcedColors = useForcedColors();
     const notebook = useNotebookStore();
@@ -477,13 +476,14 @@ function NotebookView({ source }: { source: Source }) {
     const status = ready && !readOnly ? saveStatus(notebook.status, runtime) : undefined;
     const hasCode = cells.some((cell) => cell.kind === 'code');
     /**
-     * Поиск — только на десктопе: на таче нет ни кнопки, ни Ctrl/Cmd+F, работает поиск браузера.
-     * То же в системных цветах: слой подсветки скрыт, совпадения не видно и к ним не прокрутить
+     * В системных цветах поиска нет: слой подсветки скрыт, совпадения не видно и к ним не прокрутить
      */
-    const searchEnabled = ready && !touch && !forcedColors;
+    const searchEnabled = ready && !forcedColors;
     const search = useNotebookSearch(cells, notebook.drafts, searchEnabled);
     /** Счётчик запросов фокуса в поле поиска: фокус переводится после отрисовки панели */
     const [searchFocus, setSearchFocus] = useState(0);
+    /** Временное поле, которое держит экранную клавиатуру, пока панель поиска не отрисована */
+    const keyboardProxyRef = useRef<HTMLInputElement | null>(null);
     useLayoutEffect(() => {
         if (searchFocus === 0) return;
         const input = document.getElementById(SEARCH_INPUT_ID);
@@ -491,12 +491,25 @@ function NotebookView({ source }: { source: Source }) {
             input.focus();
             input.select();
         }
+        keyboardProxyRef.current?.remove();
+        keyboardProxyRef.current = null;
     }, [searchFocus]);
     const { show: showSearch } = search;
     const openSearch = useCallback(() => {
+        // iOS открывает клавиатуру только при фокусе внутри касания, а панель рисуется позже,
+        // отдельной задачей: до её отрисовки фокус держит невидимое поле
+        if (touch && !document.getElementById(SEARCH_INPUT_ID) && !keyboardProxyRef.current) {
+            const proxy = document.createElement('input');
+            proxy.tabIndex = -1;
+            proxy.setAttribute('aria-hidden', 'true');
+            proxy.className = styles.keyboardProxy!;
+            document.body.append(proxy);
+            proxy.focus();
+            keyboardProxyRef.current = proxy;
+        }
         showSearch();
         setSearchFocus((count) => count + 1);
-    }, [showSearch]);
+    }, [touch, showSearch]);
     useEffect(() => {
         if (!searchEnabled) return;
         const handleKey = (event: KeyboardEvent) => {
@@ -534,6 +547,27 @@ function NotebookView({ source }: { source: Source }) {
         return () => {
             observer.disconnect();
             page.style.removeProperty('--search-margin');
+        };
+    }, []);
+    // экранная клавиатура уменьшает только видимую область, не страницу: без поправки прокрутка
+    // к совпадению оставляет его под клавиатурой
+    useLayoutEffect(() => {
+        const page = pageRef.current;
+        const viewport = window.visualViewport;
+        if (!page || !viewport) return;
+        const update = () => {
+            // clientHeight без горизонтальной полосы прокрутки: на десктопе отступ остаётся 0
+            const inset =
+                document.documentElement.clientHeight - viewport.height - viewport.offsetTop;
+            page.style.setProperty('--keyboard-inset', `${Math.max(0, inset)}px`);
+        };
+        update();
+        viewport.addEventListener('resize', update);
+        viewport.addEventListener('scroll', update);
+        return () => {
+            viewport.removeEventListener('resize', update);
+            viewport.removeEventListener('scroll', update);
+            page.style.removeProperty('--keyboard-inset');
         };
     }, []);
     const closeSearch = () => {

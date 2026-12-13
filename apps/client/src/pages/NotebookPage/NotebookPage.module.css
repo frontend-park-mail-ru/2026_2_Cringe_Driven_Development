@@ -1,6 +1,8 @@
 .page {
     /* отступ прокрутки под прилипшую шапку: запасное значение, JS меряет её фактическую высоту */
     --search-margin: 160px;
+    /* часть экрана под экранной клавиатурой: JS меряет её по visualViewport */
+    --keyboard-inset: 0px;
     position: relative;
     isolation: isolate;
     min-height: 100vh;
@@ -93,7 +95,7 @@
     /* Шапка прилипает к верху: новая ячейка не должна прокручиваться под неё */
     & > li {
         position: relative;
-        scroll-margin: var(--search-margin) 0 96px;
+        scroll-margin: var(--search-margin) 0 calc(96px + var(--keyboard-inset));
     }
 
     /* Подсветка ячейки после «К выполняемой ячейке» */
@@ -208,4 +210,15 @@
     to {
         opacity: 0;
     }
+}
+
+.keyboardProxy {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    /* меньше 16 px — iOS увеличивает страницу при фокусе */
+    font-size: 16px;
 }

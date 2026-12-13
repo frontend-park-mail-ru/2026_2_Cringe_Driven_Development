@@ -45,7 +45,7 @@ export interface NotebookSearch {
  * сохраняет активное вхождение, если оно осталось, и сам не прокручивает страницу.
  * @param cells ячейки блокнота по порядку
  * @param drafts черновики по id ячейки
- * @param enabled поиск доступен: блокнот загружен и это не тач-устройство
+ * @param enabled поиск доступен: блокнот загружен и это не режим системных цветов
  */
 export function useNotebookSearch(
     cells: readonly Cell[],

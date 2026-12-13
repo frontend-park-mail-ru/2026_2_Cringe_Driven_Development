@@ -10,7 +10,7 @@ function mediaHook(media: string): () => boolean {
     return () => useSyncExternalStore(subscribe, () => query.matches);
 }
 
-/** Основной указатель — палец: блокнот только для чтения. */
+/** Основной указатель — палец (`pointer: coarse`): телефон или планшет. */
 export const useTouchDevice = mediaHook('(pointer: coarse)');
 
 /** Режим системных цветов (высокая контрастность): слои подсветки под полями скрыты. */

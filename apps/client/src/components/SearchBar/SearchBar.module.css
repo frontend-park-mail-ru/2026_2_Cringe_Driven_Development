@@ -5,6 +5,13 @@
     gap: 8px;
 }
 
+/* Телефон: без совпадений ↑ ↓ неактивны и скрыты — «Ничего не найдено» помещается рядом с запросом */
+.nothing > .nav {
+    @media (max-width: 860px) {
+        display: none;
+    }
+}
+
 .field {
     display: flex;
     flex: 1;
