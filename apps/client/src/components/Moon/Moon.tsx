@@ -17,10 +17,13 @@ export function Moon({ className }: MoonProps) {
     const cached = useMemo(isCached, []);
     const [loaded, setLoaded] = useState(false);
     return (
-        <div className={clsx(styles.moon, className)} aria-hidden="true">
+        <div
+            className={clsx(styles.moon, (cached || loaded) && styles.loaded, className)}
+            aria-hidden="true"
+        >
             {/* Картинка 680×680: диск 600×600 и по 40 px свечения вокруг */}
             <img
-                className={clsx(styles.image, (cached || loaded) && styles.loaded)}
+                className={styles.image}
                 src={SRC}
                 alt=""
                 width={680}

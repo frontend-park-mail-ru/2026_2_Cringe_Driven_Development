@@ -2,6 +2,40 @@
     position: relative;
     width: 600px;
     height: 600px;
+
+    /* Заглушка, пока грузится картинка: диск без кратеров, чтобы луна и переход были сразу */
+    &::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background: radial-gradient(
+            circle 586px at 34% 28%,
+            #fdfcff,
+            #e5dff6 46%,
+            #c0b7dc 82%,
+            #a89ecb
+        );
+        box-shadow:
+            0 0 40px rgb(210 198 255 / 0.35),
+            inset -34px -30px 90px -36px rgb(90 70 150 / 0.6);
+        transition: opacity 400ms ease;
+    }
+
+    &.loaded::before {
+        opacity: 0;
+    }
+
+    &.loaded > .image {
+        opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        &::before,
+        & > .image {
+            transition: none;
+        }
+    }
 }
 
 .image {
@@ -13,12 +47,4 @@
     mask-image: radial-gradient(closest-side, #000 88%, transparent);
     opacity: 0;
     transition: opacity 400ms ease;
-
-    &.loaded {
-        opacity: 1;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        transition: none;
-    }
 }
