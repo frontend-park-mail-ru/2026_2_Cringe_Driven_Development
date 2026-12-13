@@ -326,7 +326,6 @@ function NotebookView({ source }: { source: Source }) {
     const [focusTarget, setFocusTarget] = useState<{ id: string | undefined } | null>(null);
     /** Созданная в этой сессии ячейка: Markdown в ней сразу открывается для ввода */
     const [fresh, setFresh] = useState<string | undefined>(undefined);
-    /** На тач-устройстве действия ячейки видны всегда, а не при наведении */
     const touch = useTouchDevice();
     const forcedColors = useForcedColors();
     const notebook = useNotebookStore();
