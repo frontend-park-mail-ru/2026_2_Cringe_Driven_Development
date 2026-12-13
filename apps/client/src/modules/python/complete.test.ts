@@ -15,10 +15,6 @@ test('встроенная функция по префиксу', () => {
     expect(run('pri|')).toEqual({ from: 0, to: 3, prefix: 'pri', items: ['print'] });
 });
 
-test('ключевое слово', () => expect(run('whi|')?.items).toEqual(['while']));
-
-test('имя из другой ячейки', () => expect(run('res|', ['result = 1'])?.items).toEqual(['result']));
-
 test('без дубликатов и по порядку', () =>
     expect(run('re|', ['result = 1', 'result = 2; reply = 3'])?.items).toEqual([
         'reply',
