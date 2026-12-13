@@ -500,9 +500,7 @@ function NotebookView({ source }: { source: Source }) {
             const proxy = document.createElement('input');
             proxy.tabIndex = -1;
             proxy.setAttribute('aria-hidden', 'true');
-            // 16 px — иначе iOS увеличивает страницу при фокусе
-            proxy.style.cssText =
-                'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px';
+            proxy.className = styles.keyboardProxy!;
             document.body.append(proxy);
             proxy.focus();
             keyboardProxyRef.current = proxy;
