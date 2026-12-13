@@ -1,3 +1,4 @@
+import { clsx } from '@cdd-team/clsx';
 import { useEffect, useRef } from '@cdd-team/react';
 import { Icon } from '@components/Icon/Icon';
 import { IconButton } from '@components/IconButton/IconButton';
@@ -64,7 +65,11 @@ export function SearchBar({
     const focusInput = (): void => document.getElementById(inputId)?.focus();
     const status = !query ? '' : total > 0 ? `${current} из ${total}` : 'Ничего не найдено';
     return (
-        <search ref={barRef} id={id} className={styles.bar}>
+        <search
+            ref={barRef}
+            id={id}
+            className={clsx(styles.bar, query && total === 0 && styles.nothing)}
+        >
             <div key="field" className={styles.field}>
                 <Icon key="icon" name="search" className={styles.icon} />
                 <input
@@ -107,6 +112,7 @@ export function SearchBar({
             </div>
             <IconButton
                 key="prev"
+                className={styles.nav}
                 icon="up"
                 label="Предыдущее совпадение"
                 disabled={total === 0}
@@ -117,6 +123,7 @@ export function SearchBar({
             />
             <IconButton
                 key="next"
+                className={styles.nav}
                 icon="down"
                 label="Следующее совпадение"
                 disabled={total === 0}
