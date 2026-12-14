@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from '@cdd-team/react';
+import { useEffect, useLayoutEffect, useRef, useState } from '@cdd-team/react';
 import { clsx } from '@cdd-team/clsx';
 import { isBffError } from '@api/bff';
 import { commentTextValue } from '@cdd/schemas/validate';
@@ -68,6 +68,9 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
     const versionRef = useRef(0);
     /** Лента, по которой выставлен счётчик: обработчики после `await` держат прежний `feed` */
     const feedRef = useRef(feed);
+    const listRef = useRef<HTMLUListElement>(null);
+    /** Прокрутка после следующего рендера: к концу или прежний отступ от низа ленты */
+    const scrollRef = useRef<'end' | number | null>(null);
     const fieldId = `comment-field-${cellId}`;
 
     useEffect(() => {
@@ -83,6 +86,7 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
         void loadComments(notebookId, cellId).then(
             (page) => {
                 if (!aliveRef.current) return;
+                scrollRef.current = 'end';
                 setFeed({
                     status: 'ready',
                     items: fromPage(page.items),
@@ -137,6 +141,15 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
         };
     }, [notebookId, cellId, feed.status]);
 
+    // до отрисовки кадра: лента не мелькает в прежней позиции
+    useLayoutEffect(() => {
+        const list = listRef.current;
+        const scroll = scrollRef.current;
+        if (!list || scroll === null) return;
+        scrollRef.current = null;
+        list.scrollTop = scroll === 'end' ? list.scrollHeight : list.scrollHeight - scroll;
+    }, [feed]);
+
     // вся лента загружена — число на маркере известно точно
     useEffect(() => {
         feedRef.current = feed;
@@ -182,6 +195,8 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
         void loadComments(notebookId, cellId, cursor).then(
             (page) => {
                 if (!aliveRef.current) return;
+                const list = listRef.current;
+                scrollRef.current = list ? list.scrollHeight - list.scrollTop : null;
                 setFeed((current) =>
                     current.status === 'ready'
                         ? {
@@ -220,6 +235,7 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
             versionRef.current += 1;
             count(comment.id, 1);
             if (!aliveRef.current) return;
+            scrollRef.current = 'end';
             setFeed((current) =>
                 current.status === 'ready'
                     ? { ...current, items: append(current.items, comment) }
@@ -319,7 +335,7 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
                 </Button>
             )}
             {feed.status === 'ready' && hasItems && (
-                <ul key="list" className={styles.list}>
+                <ul key="list" ref={listRef} className={styles.list}>
                     {feed.items.map((comment) => (
                         <Message
                             key={comment.id}
