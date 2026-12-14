@@ -20,7 +20,7 @@ export interface PyToken {
  * Жёсткие ключевые слова Python 3.13. Мягкие (match, case, type, _) зависят от контекста и
  * подсвечиваются как обычный текст.
  */
-const KEYWORDS = new Set([
+export const KEYWORDS: ReadonlySet<string> = new Set([
     'False',
     'None',
     'True',

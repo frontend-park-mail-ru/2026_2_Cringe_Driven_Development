@@ -43,6 +43,7 @@ import {
 } from '@stores/comments';
 import { Marker } from '@modules/comments/Marker';
 import { Thread } from '@modules/comments/Thread';
+import { codeSources, complete } from '@modules/python/complete';
 import {
     closeRuntime,
     openRuntime,
@@ -480,6 +481,16 @@ function NotebookView({ source }: { source: Source }) {
      */
     const searchEnabled = ready && !forcedColors;
     const search = useNotebookSearch(cells, notebook.drafts, searchEnabled);
+    /**
+     * Подсказки для ячейки `cellId`. Имена берутся из всех кодовых ячеек: у этой — текст прямо из
+     * поля (страница ещё не знает последний символ), у остальных — несохранённые правки или
+     * сохранённый текст
+     */
+    const suggestIn = (cellId: string, text: string, caret: number) => {
+        const code = cells.filter((cell) => cell.kind === 'code');
+        const index = code.findIndex((cell) => cell.id === cellId);
+        return complete(codeSources(code, notebook.drafts).with(index, text), index, caret);
+    };
     /** Счётчик запросов фокуса в поле поиска: фокус переводится после отрисовки панели */
     const [searchFocus, setSearchFocus] = useState(0);
     /** Временное поле, которое держит экранную клавиатуру, пока панель поиска не отрисована */
@@ -824,6 +835,12 @@ function NotebookView({ source }: { source: Source }) {
                                             locked={locked}
                                             readOnly={readOnly}
                                             hoverActions={!touch}
+                                            suggest={
+                                                readOnly || row.cell.kind !== 'code'
+                                                    ? undefined
+                                                    : (text, caret) =>
+                                                          suggestIn(row.cell.id, text, caret)
+                                            }
                                             startEditing={fresh === row.cell.id}
                                             onInput={(text, composing) =>
                                                 editSource(row.cell.id, text, composing)
