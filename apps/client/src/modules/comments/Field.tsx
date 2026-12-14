@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from '@cdd-team/react';
+import { clsx } from '@cdd-team/clsx';
 import styles from './Field.module.css';
+
+/** Лимит Go: кодовые точки после обрезки крайних пробелов, как в `commentTextValue` */
+const MAX_LENGTH = 5000;
 
 /** Свойства {@link Field}. */
 interface FieldProps {
@@ -17,7 +21,10 @@ interface FieldProps {
     onEscape?: () => void;
 }
 
-/** Поле комментария: растёт по высоте и переносит текст (макет «Длинный комментарий»). */
+/**
+ * Поле комментария: растёт по высоте и переносит текст (макет «Длинный комментарий»). Под полем —
+ * счётчик длины, при превышении лимита — подсказка; черновик не обрезается.
+ */
 export function Field({
     id,
     label,
@@ -42,26 +49,44 @@ export function Field({
         element.focus();
         element.setSelectionRange(element.value.length, element.value.length);
     }, [focusOnMount]);
+    const length = [...value.trim()].length;
+    const over = length > MAX_LENGTH;
+    const limitId = `${id}-limit`;
     return (
-        <textarea
-            ref={ref}
-            id={id}
-            className={styles.field}
-            value={value}
-            placeholder={placeholder}
-            aria-label={label}
-            rows={1}
-            disabled={disabled}
-            onInput={(event) => onInput((event.target as HTMLTextAreaElement).value)}
-            onKeyDown={(event) => {
-                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-                    event.preventDefault();
-                    onSubmit();
-                } else if (event.key === 'Escape' && onEscape) {
-                    event.stopPropagation();
-                    onEscape();
-                }
-            }}
-        />
+        <div className={styles.wrap}>
+            <textarea
+                key="field"
+                ref={ref}
+                id={id}
+                className={styles.field}
+                value={value}
+                placeholder={placeholder}
+                aria-label={label}
+                rows={1}
+                disabled={disabled}
+                aria-invalid={over || undefined}
+                aria-describedby={over ? limitId : undefined}
+                onInput={(event) => onInput((event.target as HTMLTextAreaElement).value)}
+                onKeyDown={(event) => {
+                    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                        event.preventDefault();
+                        onSubmit();
+                    } else if (event.key === 'Escape' && onEscape) {
+                        event.stopPropagation();
+                        onEscape();
+                    }
+                }}
+            />
+            <div key="meta" className={clsx(styles.meta, over && styles.over)}>
+                {over && (
+                    <span key="limit" id={limitId}>
+                        Сократите комментарий до {MAX_LENGTH} символов
+                    </span>
+                )}
+                <span key="count" className={styles.count}>
+                    {length}/{MAX_LENGTH}
+                </span>
+            </div>
+        </div>
     );
 }
