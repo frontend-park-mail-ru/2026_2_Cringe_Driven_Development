@@ -87,18 +87,21 @@ function indentEdit(
     return undefined;
 }
 
-/** Идёт вставка подсказки: её собственный ввод список заново не открывает */
+/** Сейчас вставляется выбранная подсказка: этот ввод не должен снова открыть список */
 let accepting = false;
 
-/** Открытый список подсказок: для какого текста и курсора он посчитан */
+/** Открытый список подсказок и текст с курсором, для которых он посчитан */
 interface Suggesting {
     completion: Completion;
+    /** Текст поля на момент подсчёта */
     text: string;
+    /** Курсор на момент подсчёта */
     caret: number;
+    /** Номер выбранного варианта */
     active: number;
 }
 
-/** Клавиши, которые двигают курсор без ввода: список закрывается */
+/** Клавиши, которые двигают курсор без ввода текста: список закрывается */
 const CARET_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
 
 const editorOf = (id: string): HTMLTextAreaElement | null => {
@@ -155,7 +158,7 @@ interface CellProps {
     commentsOpen?: boolean;
     /** Панель при просмотре появляется у выбранной ячейки, а не видна всегда, как на таче */
     hoverActions?: boolean;
-    /** Подсказки для кода по тексту редактора и курсору; нет — подсказок нет */
+    /** Подсказки по тексту поля и месту курсора; не задано — подсказок нет */
     suggest?: (text: string, caret: number) => Completion | null;
 }
 
@@ -208,8 +211,8 @@ export function Cell({
     const layerId = `${cellEditorId(cell.id)}-highlight`;
     const [suggesting, setShown] = useState<Suggesting | null>(null);
     /**
-     * Список для обработчиков: клавиши подряд приходят раньше перерисовки, и Tab сразу после Esc
-     * видел бы в состоянии ещё открытый список
+     * Список без ожидания перерисовки: если быстро нажать Esc и Tab, Tab должен уже знать, что
+     * список закрыт
      */
     const latestRef = useRef<Suggesting | null>(null);
     const setSuggesting = (next: Suggesting | null) => {
@@ -218,13 +221,13 @@ export function Cell({
     };
     const canSuggest = isCode && editing && suggest !== undefined;
 
-    // текст сменился не вводом в поле или подсказки стали недоступны: список устарел
+    // текст поменялся не от ввода в этом поле или подсказки стали недоступны: список закрыть
     useLayoutEffect(() => {
         const open = latestRef.current;
         if (open && (!canSuggest || text !== open.text)) setSuggesting(null);
     }, [canSuggest, text, suggesting]);
 
-    /** Вставка варианта вместо слова у курсора; устаревший список только закрывается */
+    /** Вставить вариант вместо слова у курсора. Если текст или курсор успели измениться — только закрыть список */
     const accept = (editor: HTMLTextAreaElement, index: number) => {
         const open = latestRef.current;
         setSuggesting(null);
@@ -248,7 +251,7 @@ export function Cell({
         }
     };
 
-    /** После ввода: набор открывает или обновляет список, удаление только обновляет открытый */
+    /** После ввода: набор букв открывает или обновляет список, стирание только обновляет открытый */
     const updateSuggestions = (editor: HTMLTextAreaElement, event: InputEvent) => {
         const { value, selectionStart, selectionEnd } = editor;
         const typing =
@@ -371,7 +374,7 @@ export function Cell({
                         setSuggesting({ ...open, active });
                         return;
                     }
-                    // Esc закрывает только список: выход из поля — следующими Esc и Tab
+                    // Esc закрывает только список; выйти из поля — ещё раз Esc, потом Tab
                     if (event.key === 'Escape') {
                         event.preventDefault();
                         setSuggesting(null);

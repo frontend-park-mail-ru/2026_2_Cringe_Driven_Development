@@ -481,7 +481,11 @@ function NotebookView({ source }: { source: Source }) {
      */
     const searchEnabled = ready && !forcedColors;
     const search = useNotebookSearch(cells, notebook.drafts, searchEnabled);
-    /** Подсказки в ячейке: её текст — из поля, остальные кодовые ячейки — черновик или source */
+    /**
+     * Подсказки для ячейки `cellId`. Имена берутся из всех кодовых ячеек: у этой — текст прямо из
+     * поля (страница ещё не знает последний символ), у остальных — несохранённые правки или
+     * сохранённый текст
+     */
     const suggestIn = (cellId: string, text: string, caret: number) => {
         const code = cells.filter((cell) => cell.kind === 'code');
         const index = code.findIndex((cell) => cell.id === cellId);

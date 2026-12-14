@@ -2,28 +2,35 @@ import type { Cell } from '@api/bff';
 import { BUILTINS } from './builtins';
 import { KEYWORDS, tokenizePython } from './tokenize';
 
-/** Подсказка у курсора: что заменить и чем. */
+/** Что подсказать у курсора и какой кусок текста заменить выбранным именем. */
 export interface Completion {
-    /** Начало текущего идентификатора */
+    /** Где начинается слово под курсором */
     from: number;
-    /** Конец идентификатора, включая часть справа от курсора */
+    /** Где кончается слово. Курсор может стоять в его середине: заменяется всё слово */
     to: number;
-    /** Часть идентификатора до курсора */
+    /** Буквы слова слева от курсора: по ним ищутся варианты */
     prefix: string;
-    /** Непустой список имён по алфавиту */
+    /** Варианты по алфавиту, хотя бы один */
     items: readonly string[];
 }
 
+/** Символ, который может стоять внутри имени Python: буква любого алфавита, цифра или `_` */
 const NAME_CHAR = /[\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]/u;
+/** Символ, с которого может начинаться имя: буква или `_`, но не цифра */
 const NAME_START = /[\p{L}\p{Nl}_]/u;
+/** Имя целиком: по нему находятся все имена в куске кода */
 const NAMES = /[\p{L}\p{Nl}_][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*/gu;
 
+/** Имена, которые подсказываются всегда: ключевые слова и встроенные функции */
 const STATIC_NAMES: readonly string[] = [...KEYWORDS, ...BUILTINS];
 
-/** Имена исходников последнего вызова: имена удалённых ячеек и другого блокнота не копятся */
+/**
+ * Уже найденные имена по тексту ячейки. При вводе меняется одна ячейка, остальные заново не
+ * разбираются. Хранятся только тексты последнего вызова, чтобы старые версии не копились в памяти.
+ */
 let cache = new Map<string, readonly string[]>();
 
-/** Идентификаторы кода, без строк и комментариев: ключевые слова — отдельные токены */
+/** Имена из кода ячейки. Строки и комментарии пропускаются, ключевые слова тоже: они в STATIC_NAMES */
 function namesOf(source: string): readonly string[] {
     const names: string[] = [];
     for (const token of tokenizePython(source))
@@ -32,7 +39,7 @@ function namesOf(source: string): readonly string[] {
     return names;
 }
 
-/** Тип токена, в котором лежит символ `at` */
+/** Что стоит в позиции `at`: строка, комментарий, обычный код и т. д. */
 function tokenTypeAt(source: string, at: number): string | undefined {
     let end = 0;
     for (const token of tokenizePython(source)) {
@@ -43,13 +50,13 @@ function tokenTypeAt(source: string, at: number): string | undefined {
 }
 
 /**
- * Подсказка для курсора в кодовой ячейке: идентификатор у курсора и имена, которые начинаются с его
- * части до курсора. Имена — ключевые слова, встроенные и идентификаторы ячеек; приблизительно, без
- * областей видимости.
- * @param sources исходники кодовых ячеек открытого блокнота
- * @param current индекс ячейки с курсором в `sources`
- * @param caret позиция курсора в её исходнике
- * @returns null — списка нет: пустая часть до курсора, нет вариантов, строка, комментарий или атрибут
+ * Что подсказать в позиции курсора. Имена берутся из всех кодовых ячеек без учёта областей
+ * видимости: может предложиться имя, которое в этом месте кода недоступно.
+ * @param sources тексты всех кодовых ячеек блокнота
+ * @param current номер ячейки с курсором в `sources`
+ * @param caret сколько символов текста стоит перед курсором
+ * @returns null, если подсказывать нечего: перед курсором не имя, курсор в строке, комментарии или
+ * после точки, либо нет вариантов
  */
 export function complete(
     sources: readonly string[],
@@ -70,7 +77,7 @@ export function complete(
     const next = new Map<string, readonly string[]>();
     const names = new Set(STATIC_NAMES);
     sources.forEach((text, index) => {
-        // слово у курсора — то, что набирается, а не имя из кода
+        // недописанное слово у курсора — не имя: иначе оно попадёт в свои же подсказки
         const own = index === current ? text.slice(0, from) + text.slice(to) : text;
         const found = next.get(own) ?? cache.get(own) ?? namesOf(own);
         next.set(own, found);
@@ -85,10 +92,10 @@ export function complete(
 }
 
 /**
- * Исходники кодовых ячеек по порядку: черновик, если есть, иначе подтверждённый source.
+ * Тексты кодовых ячеек по порядку: несохранённая правка, если есть, иначе сохранённый текст.
  * @param cells ячейки открытого блокнота
- * @param drafts черновики по id ячейки
- * @returns исходники для {@link complete}
+ * @param drafts несохранённые правки по id ячейки
+ * @returns тексты для {@link complete}
  */
 export function codeSources(cells: readonly Cell[], drafts: Record<string, string>): string[] {
     return cells

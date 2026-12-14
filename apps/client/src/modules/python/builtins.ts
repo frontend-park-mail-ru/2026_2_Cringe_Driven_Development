@@ -1,6 +1,6 @@
 /**
- * Встроенные имена Python 3: функции, типы, исключения и константы модуля builtins, без
- * начинающихся с `_`. True, False и None — ключевые слова.
+ * Встроенные имена Python: функции, типы, исключения и константы (`dir(builtins)` без имён на `_`).
+ * True, False и None сюда не входят: они в ключевых словах.
  */
 export const BUILTINS: readonly string[] = [
     'ArithmeticError',

@@ -1,11 +1,15 @@
 import { createPortal, useLayoutEffect, useRef } from '@cdd-team/react';
 import styles from './Suggestions.module.css';
 
-/** Отступ списка от строки и от краёв окна, px */
+/** Зазор между строкой и списком, px */
 const GAP = 4;
+/** Отступ списка от краёв окна, px */
 const EDGE = 8;
 
-/** Прямоугольник символа `index` в слое подсветки: тот же текст и шрифт, что у textarea. */
+/**
+ * Где на экране нарисован символ номер `index`. У textarea координаты букв не узнать, поэтому
+ * меряется слой подсветки под ней: там тот же текст тем же шрифтом.
+ */
 function charRect(layer: Element, index: number): DOMRect | null {
     const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
     let rest = index;
@@ -23,35 +27,39 @@ function charRect(layer: Element, index: number): DOMRect | null {
 }
 
 /**
- * Начало слова видно: сверху в этой точке — редактор ячейки, а не шапка, край окна или код,
- * ушедший за край поля при горизонтальной прокрутке. Слой подсветки событий не ловит, сам список
- * не учитывается.
+ * Видно ли начало слова: оно в пределах окна и не спрятано под шапкой или за краем поля при
+ * горизонтальной прокрутке. Проверяется, какой элемент лежит в этой точке сверху; сам список
+ * пропускается.
  */
 function inView(layer: Element, list: Element, rect: DOMRect): boolean {
     const x = rect.left + Math.min(1, rect.width / 2);
     const y = rect.top + rect.height / 2;
     if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
     const top = document.elementsFromPoint(x, y).find((element) => !list.contains(element));
+    // слой подсветки мышь не принимает, сверху будет textarea: проверяется их общий родитель
     return top !== undefined && layer.parentElement?.contains(top) === true;
 }
 
 /** Свойства {@link Suggestions}. */
 interface SuggestionsProps {
-    /** Id списка: на него ссылается `aria-controls` редактора */
+    /** Id списка: по нему редактор связан со списком для скринридера */
     id: string;
-    /** Id слоя подсветки над редактором: по нему меряется место начала слова */
+    /** Id слоя подсветки: в нём ищется место слова на экране */
     layerId: string;
-    /** Начало слова в исходнике: список встаёт под ним */
+    /** Где в тексте начинается слово: список ставится под ним */
     from: number;
     items: readonly string[];
+    /** Номер выбранного варианта */
     active: number;
+    /** Нажатие мышью на вариант */
     onPick: (index: number) => void;
-    /** Слово ушло из вида при прокрутке или изменении окна: список закрывается */
+    /** Слово ушло из вида при прокрутке или изменении окна: список надо закрыть */
     onLost: () => void;
 }
 
 /**
- * Id варианта в списке подсказок: на активный ссылается `aria-activedescendant` редактора.
+ * Id варианта в списке. Редактор указывает им выбранный вариант (`aria-activedescendant`), и
+ * скринридер его читает.
  * @param listId id списка
  * @param index номер варианта
  */
@@ -60,11 +68,10 @@ export function suggestionId(listId: string, index: number): string {
 }
 
 /**
- * Список подсказок у начала слова под курсором. Рисуется порталом в `body` с `position: fixed`:
- * контейнеры ячейки его не обрезают, страница не сдвигается. Следует за словом при прокрутке
- * страницы и кода и при изменении окна; без места снизу встаёт над строкой. Слово ушло под шапку
- * или за край — список закрывается, а не висит отдельно от него. Фокус остаётся в редакторе:
- * нажатие мышью не уводит его, вариант принимается сразу.
+ * Выпадающий список подсказок под словом у курсора. Рисуется прямо в `body` поверх страницы,
+ * поэтому края ячейки его не обрезают и страница не сдвигается. Двигается вместе со словом при
+ * прокрутке и изменении окна, при нехватке места снизу встаёт над строкой, а когда слово уходит из
+ * вида — закрывается. Фокус всё время остаётся в редакторе.
  */
 export function Suggestions({
     id,
@@ -76,6 +83,7 @@ export function Suggestions({
     onLost,
 }: SuggestionsProps) {
     const list = useRef<HTMLDivElement>(null);
+    /** Свежий onLost для обработчиков прокрутки: они подписываются один раз */
     const lostRef = useRef(onLost);
     useLayoutEffect(() => {
         lostRef.current = onLost;
@@ -83,7 +91,7 @@ export function Suggestions({
 
     useLayoutEffect(() => {
         let frame = 0;
-        /** @param moved вызов после прокрутки или изменения окна, а не при открытии */
+        /** @param moved true — после прокрутки или изменения окна, false — сразу при открытии */
         const place = (moved: boolean) => {
             const element = list.current;
             const layer = document.getElementById(layerId);
@@ -91,7 +99,7 @@ export function Suggestions({
             if (!element || !rect) return;
             if (!inView(layer, element, rect)) {
                 element.style.visibility = 'hidden';
-                // при открытии браузер мог ещё не докрутить к курсору: ещё одна проверка в кадре
+                // сразу после открытия поле может ещё не прокрутиться к курсору: проверить в следующем кадре
                 if (moved) lostRef.current();
                 else later();
                 return;
@@ -108,7 +116,7 @@ export function Suggestions({
             const left = Math.max(EDGE, Math.min(rect.left, window.innerWidth - EDGE - width));
             element.style.transform = `translate(${left}px, ${top}px)`;
         };
-        // сдвиг подсветки за прокруткой кода ставит обработчик самой textarea: мерить после него
+        // при прокрутке кода слой подсветки сдвигает обработчик textarea: мерить в следующем кадре, после него
         const later = () => {
             cancelAnimationFrame(frame);
             frame = requestAnimationFrame(() => place(true));
@@ -123,7 +131,7 @@ export function Suggestions({
         };
     }, [layerId, from, items]);
 
-    // выбранный вариант виден: прокручивается только сам список
+    // прокрутить список так, чтобы выбранный вариант был виден
     useLayoutEffect(() => {
         const element = list.current;
         const option = element?.children[active] as HTMLElement | undefined;
@@ -135,11 +143,11 @@ export function Suggestions({
     }, [active, items]);
 
     return createPortal(
-        // <select> и <datalist> забрали бы фокус у редактора: список ARIA при фокусе в textarea
+        // не <select>: он забрал бы фокус из редактора, а печатать нужно дальше
         // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
         <div ref={list} id={id} className={styles.list} role="listbox" aria-label="Подсказки">
             {items.map((name, index) => (
-                // выбор с клавиатуры — из редактора стрелками, Tab и Enter
+                // с клавиатуры выбирают из редактора: стрелки, Tab, Enter
                 // oxlint-disable-next-line jsx-a11y/click-events-have-key-events
                 <div
                     key={name}
@@ -147,10 +155,11 @@ export function Suggestions({
                     className={styles.option}
                     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
                     role="option"
-                    // фокус не переходит: нажатие мышью отменено, редактор остаётся в фокусе
+                    // нужен для роли option; фокус сюда не переходит
                     tabIndex={-1}
                     aria-selected={index === active}
                     onMouseDown={(event) => {
+                        // фокус остаётся в редакторе
                         event.preventDefault();
                         onPick(index);
                     }}
