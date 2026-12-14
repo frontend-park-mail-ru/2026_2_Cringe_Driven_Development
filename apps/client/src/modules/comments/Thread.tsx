@@ -145,8 +145,9 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
     useLayoutEffect(() => {
         const list = listRef.current;
         const scroll = scrollRef.current;
-        if (!list || scroll === null) return;
+        // сбрасывается и без ленты: иначе пустой тред прокрутит к чужим из опроса
         scrollRef.current = null;
+        if (!list || scroll === null) return;
         list.scrollTop = scroll === 'end' ? list.scrollHeight : list.scrollHeight - scroll;
     }, [feed]);
 
