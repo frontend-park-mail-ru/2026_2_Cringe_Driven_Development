@@ -163,7 +163,11 @@
 
 /* Системные цвета перекрашивают и прозрачный текст: подсветка дублировала бы его */
 @media (forced-colors: active) {
-    .highlight,
+    /* Слой кода остаётся в раскладке: по нему ставится список подсказок */
+    .highlight {
+        visibility: hidden;
+    }
+
     .textHighlight {
         display: none;
     }
