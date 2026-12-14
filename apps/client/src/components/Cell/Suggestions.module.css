@@ -1,9 +1,10 @@
-/* Место задаёт Suggestions.tsx через transform от левого верхнего угла окна */
+/* Место задаёт Suggestions.tsx через transform от левого верхнего угла окна. Над кнопкой «Наверх»
+   и уведомлениями: список у курсора, они его не перекрывают */
 .list {
     position: fixed;
     top: 0;
     left: 0;
-    z-index: 3;
+    z-index: 11;
     min-width: 160px;
     max-width: min(360px, calc(100vw - 16px));
     max-height: 240px;

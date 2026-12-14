@@ -22,6 +22,19 @@ function charRect(layer: Element, index: number): DOMRect | null {
     return null;
 }
 
+/**
+ * Начало слова видно: сверху в этой точке — редактор ячейки, а не шапка, край окна или код,
+ * ушедший за край поля при горизонтальной прокрутке. Слой подсветки событий не ловит, сам список
+ * не учитывается.
+ */
+function inView(layer: Element, list: Element, rect: DOMRect): boolean {
+    const x = rect.left + Math.min(1, rect.width / 2);
+    const y = rect.top + rect.height / 2;
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
+    const top = document.elementsFromPoint(x, y).find((element) => !list.contains(element));
+    return top !== undefined && layer.parentElement?.contains(top) === true;
+}
+
 /** Свойства {@link Suggestions}. */
 interface SuggestionsProps {
     /** Id списка: на него ссылается `aria-controls` редактора */
@@ -33,6 +46,8 @@ interface SuggestionsProps {
     items: readonly string[];
     active: number;
     onPick: (index: number) => void;
+    /** Слово ушло из вида при прокрутке или изменении окна: список закрывается */
+    onLost: () => void;
 }
 
 /**
@@ -47,19 +62,41 @@ export function suggestionId(listId: string, index: number): string {
 /**
  * Список подсказок у начала слова под курсором. Рисуется порталом в `body` с `position: fixed`:
  * контейнеры ячейки его не обрезают, страница не сдвигается. Следует за словом при прокрутке
- * страницы и кода и при изменении окна; без места снизу встаёт над строкой. Фокус остаётся в
- * редакторе: нажатие мышью не уводит его, вариант принимается сразу.
+ * страницы и кода и при изменении окна; без места снизу встаёт над строкой. Слово ушло под шапку
+ * или за край — список закрывается, а не висит отдельно от него. Фокус остаётся в редакторе:
+ * нажатие мышью не уводит его, вариант принимается сразу.
  */
-export function Suggestions({ id, layerId, from, items, active, onPick }: SuggestionsProps) {
+export function Suggestions({
+    id,
+    layerId,
+    from,
+    items,
+    active,
+    onPick,
+    onLost,
+}: SuggestionsProps) {
     const list = useRef<HTMLDivElement>(null);
+    const lostRef = useRef(onLost);
+    useLayoutEffect(() => {
+        lostRef.current = onLost;
+    });
 
     useLayoutEffect(() => {
         let frame = 0;
-        const place = () => {
+        /** @param moved вызов после прокрутки или изменения окна, а не при открытии */
+        const place = (moved: boolean) => {
             const element = list.current;
             const layer = document.getElementById(layerId);
             const rect = layer && charRect(layer, from);
             if (!element || !rect) return;
+            if (!inView(layer, element, rect)) {
+                element.style.visibility = 'hidden';
+                // при открытии браузер мог ещё не докрутить к курсору: ещё одна проверка в кадре
+                if (moved) lostRef.current();
+                else later();
+                return;
+            }
+            element.style.visibility = '';
             const { offsetWidth: width, offsetHeight: height } = element;
             const below = rect.bottom + GAP;
             const above = rect.top - GAP - height;
@@ -74,9 +111,9 @@ export function Suggestions({ id, layerId, from, items, active, onPick }: Sugges
         // сдвиг подсветки за прокруткой кода ставит обработчик самой textarea: мерить после него
         const later = () => {
             cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(place);
+            frame = requestAnimationFrame(() => place(true));
         };
-        place();
+        place(false);
         window.addEventListener('scroll', later, { capture: true, passive: true });
         window.addEventListener('resize', later);
         return () => {

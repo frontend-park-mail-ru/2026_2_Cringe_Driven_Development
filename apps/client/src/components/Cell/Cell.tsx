@@ -504,6 +504,7 @@ export function Cell({
                                     const element = editorOf(cell.id);
                                     if (element) accept(element, index);
                                 }}
+                                onLost={() => setSuggesting(null)}
                             />
                         )}
                     </div>
