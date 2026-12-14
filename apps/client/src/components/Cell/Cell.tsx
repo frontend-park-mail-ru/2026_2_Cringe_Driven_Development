@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode } from '@cdd-team/react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from '@cdd-team/react';
 import type { Cell as CellData } from '@api/bff';
 import type { Completion } from '@modules/python/complete';
 import { Icon } from '@components/Icon/Icon';
@@ -206,19 +206,30 @@ export function Cell({
     const hintId = `${cellEditorId(cell.id)}-hint`;
     const listId = `${cellEditorId(cell.id)}-suggestions`;
     const layerId = `${cellEditorId(cell.id)}-highlight`;
-    const [suggesting, setSuggesting] = useState<Suggesting | null>(null);
+    const [suggesting, setShown] = useState<Suggesting | null>(null);
+    /**
+     * Список для обработчиков: клавиши подряд приходят раньше перерисовки, и Tab сразу после Esc
+     * видел бы в состоянии ещё открытый список
+     */
+    const latestRef = useRef<Suggesting | null>(null);
+    const setSuggesting = (next: Suggesting | null) => {
+        latestRef.current = next;
+        setShown(next);
+    };
     const canSuggest = isCode && editing && suggest !== undefined;
 
     // текст сменился не вводом в поле или подсказки стали недоступны: список устарел
     useLayoutEffect(() => {
-        if (suggesting && (!canSuggest || text !== suggesting.text)) setSuggesting(null);
+        const open = latestRef.current;
+        if (open && (!canSuggest || text !== open.text)) setSuggesting(null);
     }, [canSuggest, text, suggesting]);
 
     /** Вставка варианта вместо слова у курсора; устаревший список только закрывается */
     const accept = (editor: HTMLTextAreaElement, index: number) => {
+        const open = latestRef.current;
         setSuggesting(null);
-        if (!suggesting) return;
-        const { completion, text: before, caret } = suggesting;
+        if (!open) return;
+        const { completion, text: before, caret } = open;
         const { selectionStart, selectionEnd } = editor;
         if (editor.value !== before || selectionStart !== caret || selectionEnd !== caret) return;
         const name = completion.items[index]!;
@@ -242,7 +253,7 @@ export function Cell({
         const { value, selectionStart, selectionEnd } = editor;
         const typing =
             event.inputType === 'insertText' ||
-            (suggesting !== null && event.inputType.startsWith('delete'));
+            (latestRef.current !== null && event.inputType.startsWith('delete'));
         if (
             accepting ||
             !canSuggest ||
@@ -350,13 +361,14 @@ export function Cell({
                 if (event.isComposing) return;
                 // нажатие самого Shift перед Shift+Tab не сбрасывает отпущенный Tab
                 if (event.key === 'Shift') return;
-                if (suggesting && !event.ctrlKey && !event.altKey && !event.metaKey) {
-                    const last = suggesting.completion.items.length - 1;
+                const open = latestRef.current;
+                if (open && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                    const last = open.completion.items.length - 1;
                     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
                     if (step) {
                         event.preventDefault();
-                        const active = Math.max(0, Math.min(last, suggesting.active + step));
-                        setSuggesting({ ...suggesting, active });
+                        const active = Math.max(0, Math.min(last, open.active + step));
+                        setSuggesting({ ...open, active });
                         return;
                     }
                     // Esc закрывает только список: выход из поля — следующими Esc и Tab
@@ -367,7 +379,7 @@ export function Cell({
                     }
                     if ((event.key === 'Tab' || event.key === 'Enter') && !event.shiftKey) {
                         event.preventDefault();
-                        accept(target, suggesting.active);
+                        accept(target, open.active);
                         return;
                     }
                 }
