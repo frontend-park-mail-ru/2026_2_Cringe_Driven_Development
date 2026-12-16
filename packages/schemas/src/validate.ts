@@ -452,11 +452,16 @@ const commentId = int({ min: 1 });
  * @param path путь до поля
  * @param issues накопитель проблем
  */
+/** Лимит текста комментария в Go: кодовые точки после обрезки крайних пробелов. */
+export const COMMENT_MAX_LENGTH = 5000;
+
 const commentText: Check<string> = (value, path, issues) => {
     if (typeof value !== 'string') return fail(issues, path, 'Ожидалась строка');
     const length = [...value.trim()].length;
     if (length < 1) return fail(issues, path, 'Пустой комментарий');
-    if (length > 5000) return fail(issues, path, 'Не длиннее 5000 символов');
+    if (length > COMMENT_MAX_LENGTH) {
+        return fail(issues, path, `Не длиннее ${COMMENT_MAX_LENGTH} символов`);
+    }
     return value;
 };
 

@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from '@cdd-team/react';
 import { clsx } from '@cdd-team/clsx';
+import { COMMENT_MAX_LENGTH as MAX_LENGTH } from '@cdd/schemas/validate';
 import styles from './Field.module.css';
-
-/** Лимит Go: кодовые точки после обрезки крайних пробелов, как в `commentTextValue` */
-const MAX_LENGTH = 5000;
 
 /** Свойства {@link Field}. */
 interface FieldProps {
@@ -78,11 +76,10 @@ export function Field({
                 }}
             />
             <div key="meta" className={clsx(styles.meta, over && styles.over)}>
-                {over && (
-                    <span key="limit" id={limitId}>
-                        Сократите комментарий до {MAX_LENGTH} символов
-                    </span>
-                )}
+                {/* live-регион есть всегда: появление подсказки объявляется; счётчик — вне его */}
+                <span key="limit" id={limitId} aria-live="polite">
+                    {over && `Сократите комментарий до ${MAX_LENGTH} символов`}
+                </span>
                 <span key="count" className={styles.count}>
                     {length}/{MAX_LENGTH}
                 </span>

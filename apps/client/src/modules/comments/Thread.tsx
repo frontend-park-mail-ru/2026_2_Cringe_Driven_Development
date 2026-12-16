@@ -71,6 +71,8 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
     const listRef = useRef<HTMLUListElement>(null);
     /** Прокрутка после следующего рендера: к концу или прежний отступ от низа ленты */
     const scrollRef = useRef<'end' | number | null>(null);
+    /** Своё сообщение удалено: его кнопки с фокусом размонтированы, фокус — в поле или на тред */
+    const refocusRef = useRef(false);
     const fieldId = `comment-field-${cellId}`;
 
     useEffect(() => {
@@ -150,6 +152,13 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
         if (!list || scroll === null) return;
         list.scrollTop = scroll === 'end' ? list.scrollHeight : list.scrollHeight - scroll;
     }, [feed]);
+
+    useEffect(() => {
+        if (!refocusRef.current) return;
+        refocusRef.current = false;
+        const field = canComment ? document.getElementById(fieldId) : null;
+        (field ?? rootRef.current)?.focus();
+    }, [feed, fieldId, canComment]);
 
     // вся лента загружена — число на маркере известно точно
     useEffect(() => {
@@ -279,6 +288,7 @@ export function Thread({ notebookId, cellId, canComment, className }: ThreadProp
             versionRef.current += 1;
             count(comment.id, -1);
             if (aliveRef.current) {
+                refocusRef.current = true;
                 setFeed((current) =>
                     current.status === 'ready'
                         ? { ...current, items: remove(current.items, comment.id) }
