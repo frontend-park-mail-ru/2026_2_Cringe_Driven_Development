@@ -22,7 +22,40 @@
         outline: none;
     }
 
+    &[aria-invalid='true'] {
+        border-color: var(--color-error);
+
+        /* красная рамка перекрыла цвет фокуса: в фокусе она толще */
+        &:focus-visible {
+            box-shadow: inset 0 0 0 1px var(--color-error);
+        }
+    }
+
     &:disabled {
         opacity: 0.6;
     }
+}
+
+/* `.form` треда выравнивает по началу: без ширины поле сжалось бы */
+.wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+}
+
+.meta {
+    display: flex;
+    gap: 8px;
+    font: 400 12px / normal var(--font-sans);
+    color: var(--color-text-secondary);
+
+    &.over {
+        color: var(--color-error);
+    }
+}
+
+.count {
+    flex: none;
+    margin-left: auto;
 }

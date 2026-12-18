@@ -5,7 +5,7 @@
 
     &:hover .actions,
     &:focus-within .actions {
-        visibility: visible;
+        opacity: 1;
     }
 }
 
@@ -52,10 +52,11 @@
     display: flex;
     flex: none;
     gap: 2px;
-    visibility: hidden;
+    /* не visibility: скрытые так кнопки выпадают из Tab */
+    opacity: 0;
 
     &.touch {
-        visibility: visible;
+        opacity: 1;
     }
 }
 
@@ -64,6 +65,11 @@
     height: 32px;
     background: none;
     box-shadow: none;
+
+    /* лента обрезает выступающую рамку у края прокрутки */
+    &:focus-visible {
+        outline-offset: -2px;
+    }
 }
 
 .delete:hover {
