@@ -13,6 +13,7 @@
 [![Документация](https://img.shields.io/badge/Документация-5C73E7?style=for-the-badge&logo=vitepress&logoColor=white)](https://docs.cellestial.ru/documentation/)
 [![Контракт API](https://img.shields.io/badge/Контракт_API-85EA2D?style=for-the-badge&logo=openapiinitiative&logoColor=black)](docs/api-contract.md)
 [![Бэкенд](https://img.shields.io/badge/Бэкенд-00ADD8?style=for-the-badge&logo=go&logoColor=white)](https://github.com/Cringe-Driven-Development-Team/backend)
+[![Инфраструктура](https://img.shields.io/badge/Инфраструктура-1D63ED?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/Cringe-Driven-Development-Team/infra)
 
 </div>
 
